@@ -3004,7 +3004,7 @@ index 0000000..b82a6b6
 +        info.header = header;
 +    }
 +    QueueWrite({slot, false, header, body});
-+    SetMessage("Saved state " + std::to_string(slot + 1) + " (" + std::to_string(body->size() >> 20) + " MB).");
++    SetMessage("Saved state " + std::to_string(slot + 1) + ".");
 +}
 +
 +// A state's body read back, with the views into it that a load uses.
