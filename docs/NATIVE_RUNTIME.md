@@ -393,36 +393,64 @@ explícita en lugar de tramos:
   RecompLauncher started the game; `RL_ACH_TEST=1` tests it without.
 - `patches/wiicompiled/runtime-save-states.patch` y `aurora-save-states.patch`
   añaden los estados guardados (*F10 > Save states*, F5 y F7): 3 copias del
-  juego entero, solo en memoria. Se hacen en el bucle ocioso del planificador
-  (`os_scheduler.cpp`), donde ningún hilo del juego corre, desde un contexto
-  propio (`save_states.cpp`): copian la memoria del juego en trozos de 64 KiB
-  (sin los que son puros ceros), cada hilo con su pila de host
-  (`host_context.cpp`, que lee la estructura de fibra de Windows y se niega si
-  no la reconoce), y lo que cada parte guarda fuera de la memoria
-  (`save_state_hooks.h`: base de tiempo, timers, interrupciones, VI, AI, AX y
-  el estado de GX del runtime y de aurora, `lib/gx/save_state.cpp`). Las pilas
-  tienen direcciones del host, por eso un estado no sobrevive al cerrar el
-  juego. Espera a que no haya una lista de dibujo grabándose ni un archivo
-  NAND abierto. Solo Windows por ahora (en los demás el menú no sale); cargar
-  marca los logros como Casual. Las teclas (F5, F7, F6) y, con
-  `save_state_buttons`, las combinaciones del control (mantener Back y presionar
-  RB, LB o la cruceta a la derecha) están en `[mods]` como
-  `save_state_<acción>_key` y `_button`, igual que los controles de los mods
-  (`launcher_core.cpp` kModControls); mientras se mantiene el botón, el juego no
-  recibe el control (`ApplyInputBlockState`).
+  juego entero que se guardan en disco, en `SaveStates/state<N>.bin` dentro de
+  la carpeta de datos del usuario (`RuntimeConfigFile::ApplicationDataDirectory()`,
+  también en Android), así que siguen ahí al cerrar el juego. Se hacen en el
+  bucle ocioso del planificador (`os_scheduler.cpp`), donde ningún hilo del
+  juego corre, desde un contexto propio (`save_states.cpp`): copian la memoria
+  del juego en trozos de 64 KiB (sin los que son puros ceros), cada hilo con su
+  pila de host (`host_context.cpp`, que lee la estructura de fibra de cada
+  sistema y se niega si no la reconoce), y lo que cada parte guarda fuera de la
+  memoria (`save_state_hooks.h`: base de tiempo, timers, interrupciones, VI, AI,
+  AX, el Bluetooth del Wii Remote emulado y el estado de GX del runtime y de
+  aurora, `lib/gx/save_state.cpp`, con los objetos de textura y TLUT que el
+  juego preparó, que el runtime arma de nuevo al cargar). El archivo lleva una
+  cabecera (versión del juego, compilación del ejecutable, disco, plataforma) y
+  el cuerpo comprimido con zstd y comprobado con XXH3; lo escribe un hilo aparte
+  (a un archivo temporal que luego se renombra), así que guardar no frena el
+  juego. Las pilas tienen direcciones del host: el estado anota dónde estaban
+  el ejecutable, sus bibliotecas, las pilas, los bloques del montón y las
+  variables de hilo, y al cargar en otra ejecución cada palabra de las pilas se
+  mueve a donde está eso ahora (la pila del planificador, desde el marco de
+  entrada al juego, porque Windows la empieza en otro sitio cada vez). Un estado
+  de otra versión, otra compilación, otro disco u otra plataforma se rechaza con
+  un mensaje que dice por qué, y F10 lo marca y no deja cargarlo. aurora vuelve
+  a calcular viewport y scissor para la ventana y la resolución de esta
+  ejecución y vacía sus cachés de texturas y de dibujo. F10 permite borrar un
+  estado. Espera a que no haya una lista de dibujo grabándose ni un archivo
+  NAND abierto. Todas las plataformas (fibras de Windows, libco en Linux y
+  Android, el cambio de contexto ARM64 de Darwin en macOS); cargar marca los
+  logros como Casual. Las teclas (F5, F7, F6) y, con `save_state_buttons`, las
+  combinaciones del control (mantener Back y presionar RB, LB o la cruceta a la
+  derecha) están en `[mods]` como `save_state_<acción>_key` y `_button`, igual
+  que los controles de los mods (`launcher_core.cpp` kModControls); mientras se
+  mantiene el botón, el juego no recibe el control (`ApplyInputBlockState`).
   / Adds save states (*F10 > Save states*, F5 and F7): 3 snapshots of the whole
-  game, in memory only. They are taken at the scheduler's idle loop, where no
-  guest thread runs, from a host context of their own: guest memory in 64 KiB
-  chunks (all-zero ones left out), every guest thread with its host stack
-  (Windows fiber layout, refused when unknown), and each part's state outside
-  guest memory (time base, timers, interrupts, VI, AI, AX, and the runtime's and
-  aurora's GX state). Host stacks hold host addresses, so a state does not
-  outlive the process. Every platform (Windows Fibers, libco on Linux and
-  Android, the Darwin ARM64 switch on macOS); loading one marks achievements
-  Casual. Keys (F5, F7, F6) and, with `save_state_buttons`, controller
-  combinations (Back held with RB, LB or the D-pad's right) are kept in `[mods]`
-  like the mods' own controls; while the hold button is down the game gets no
-  controller input.
+  game, kept on disk in `SaveStates/state<N>.bin` in the user data folder
+  (`RuntimeConfigFile::ApplicationDataDirectory()`, Android too), so they are
+  still there after the game closes. They are taken at the scheduler's idle
+  loop, where no guest thread runs, from a host context of their own: guest
+  memory in 64 KiB chunks (all-zero ones left out), every guest thread with its
+  host stack (each system's fiber layout, refused when unknown), and each part's
+  state outside guest memory (time base, timers, interrupts, VI, AI, AX, the
+  emulated Wii Remote's Bluetooth, and the runtime's and aurora's GX state, with
+  the texture and TLUT objects the game set up, which the runtime builds again
+  on a load). The file is a header (game version, executable build, disc,
+  platform) and the body, zstd-compressed and checked with XXH3, written by a
+  thread of its own (to a temporary file, then renamed) so a save does not hold
+  the game up. Host stacks hold host addresses: the state records where the
+  executable, its libraries, the stacks, the heap blocks and the thread-local
+  blocks were, and a load in another run moves every stack word to where those
+  are now (the scheduler's stack from the game's entry frame, since Windows
+  starts it somewhere else each run). A state from another version, build, disc
+  or platform is refused with a message that says why, and F10 marks it and does
+  not let it load. aurora works the viewport and scissor out again for this
+  run's window and resolution and drops its texture and draw caches. F10 can
+  delete a state. Every platform (Windows Fibers, libco on Linux and Android,
+  the Darwin ARM64 switch on macOS); loading one marks achievements Casual. Keys
+  (F5, F7, F6) and, with `save_state_buttons`, controller combinations (Back
+  held with RB, LB or the D-pad's right) are kept in `[mods]` like the mods' own
+  controls; while the hold button is down the game gets no controller input.
 - `patches/wiicompiled/runtime-hud-at-edges.patch` añade a la imagen ancha
   `game_mods/hud_at_edges.cpp` (ya no es un mod que se encienda): con ella, las esquinas del campo
   van a las orillas de la ventana. Envuelve `0x80068954` (prepara el dibujo de
