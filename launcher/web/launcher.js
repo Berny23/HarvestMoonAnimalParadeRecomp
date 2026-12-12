@@ -388,15 +388,14 @@ const MODS = [
     summary: { es: 'Cualquier candidato o candidata, seas chico o chica.', en: 'Any bachelor or bachelorette, boy or girl.' },
     hint: { es: 'Cualquier candidato o candidata puede enamorarse de ti y casarse contigo, seas chico o chica. Las parejas del mismo sexo adoptan a sus hijos: la Diosa trae al bebé. En pruebas.',
       en: 'Any bachelor or bachelorette can fall in love with you and marry you, whether you play as a boy or a girl. Couples of the same sex adopt their children: the Harvest Goddess brings the baby. Being tested.' } },
-  // The two area change mods are one or the other (offWith): turning one on turns the other off.
-  { id: 'fast_area_change', group: 'qol', es: 'Transiciones más rápidas', en: 'Faster area changes', offWith: 'ultra_fast_area_change',
+  // Its setting, ultra_fast_area_change (xArtXtrAx's follow-up), trades the music's fade for less
+  // black screen; off ("No") when its line is missing.
+  { id: 'fast_area_change', group: 'qol', es: 'Transiciones más rápidas', en: 'Faster area changes',
+    setting: { key: 'ultra_fast_area_change', yesNo: true, fallback: false,
+      es: 'Ultrarrápidas (corta la música)', en: 'Ultra-fast (cuts the music)' },
     summary: { es: 'Sin fundidos a negro ni letrero al cambiar de zona.', en: 'No fades to black or area sign when you change area.' },
-    hint: { es: 'Al cambiar de zona, la pantalla ya no se oscurece y se aclara poco a poco (medio segundo cada vez), la carga en negro va más rápido y no sale el letrero con la foto y el nombre del lugar: el cambio de zona es casi instantáneo. La música sigue cambiando como en el juego original, sin cortes, y la zona nueva carga todo lo que necesita. Incluye lo que hacía el mod Sin letrero. Fundidos y carga rápida: idea de xArtXtrAx. En pruebas.',
-      en: 'When you change area, the screen no longer fades out and back in (half a second each time), the loading behind the black goes faster, and the sign with the picture and name of the place does not show: a change of area is almost instant. The music still changes as in the original game, with no cuts, and the new area loads everything it needs. It includes what the No area sign mod did. Fades and fast loading: an idea by xArtXtrAx. Being tested.' } },
-  { id: 'ultra_fast_area_change', group: 'qol', es: 'Transiciones ultrarrápidas', en: 'Ultra-fast area changes', offWith: 'fast_area_change',
-    summary: { es: 'Aún menos pantalla negra: la música anterior se corta en vez de desvanecerse.', en: 'Even less black screen: the old music stops at once instead of fading out.' },
-    hint: { es: 'Todo lo de Transiciones más rápidas (prenderlo apaga ese: es uno u otro) y, además, el cambio de zona ya no espera a que la música anterior se desvanezca: se corta de golpe y el corte se oye. Cada cambio de zona pasa unos 0.2 s menos en negro. Para quien prefiere velocidad a una música suave. Idea de xArtXtrAx. En pruebas.',
-      en: 'Everything Faster area changes does (turning it on turns that one off: they are one or the other), and the change of area no longer waits for the old music to fade out: it stops at once, and you can hear the cut. Each change of area spends about 0.2 s less on the black screen. For those who prefer speed to smooth music. An idea by xArtXtrAx. Being tested.' } },
+    hint: { es: 'Al cambiar de zona, la pantalla ya no se oscurece y se aclara poco a poco (medio segundo cada vez), la carga en negro va más rápido y no sale el letrero con la foto y el nombre del lugar: el cambio de zona es casi instantáneo. La música sigue cambiando como en el juego original, sin cortes. Con el ajuste en Sí, el cambio de zona ya no espera a que la música anterior se desvanezca: se corta de golpe, y el corte se oye, pero cuando la música cambia pasas la mitad del tiempo en negro (unos 0.2 s menos). Idea de xArtXtrAx. En pruebas.',
+      en: 'When you change area, the screen no longer fades out and back in (half a second each time), the loading behind the black goes faster, and the sign with the picture and name of the place does not show: a change of area is almost instant. The music still changes as in the original game, with no cuts. With the setting on Yes, the change of area no longer waits for the old music to fade out: it stops at once, and you can hear the cut, but when the music changes you spend half the time on the black screen (about 0.2 s less). An idea by xArtXtrAx. Being tested.' } },
   { id: 'skip_startup_logos', group: 'qol', es: 'Sin logos al inicio', en: 'No startup logos',
     summary: { es: 'El juego abre directo en la pantalla de título.', en: 'The game opens straight at the title screen.' },
     hint: { es: 'Al abrir el juego ya no salen la pantalla de salud y seguridad ni los logos de las compañías: en cuanto termina de cargar, pasa directo a la pantalla de título, con su video y su música como siempre. Lo demás que el juego prepara al abrir se hace igual, y más rápido. Idea de xArtXtrAx. En pruebas.',
@@ -731,8 +730,6 @@ function rows() {
       const toggle = () => {
         state.modsOn[m.id] = !on;
         send({ cmd: 'setMod', name: m.id, value: !on });
-        // Turned on, it turns off the mod it cannot go with (the host writes that line too).
-        if (!on && m.offWith) state.modsOn[m.offWith] = false;
         // Turned on with its bar empty (never moved, or left at ×1): it starts at ×1.5. A speed
         // someone chose before stays as they left it.
         if (!on && m.setting && !m.setting.yesNo && !m.setting.choices && !(Number(state.modSettings[m.setting.key]) > m.setting.min)) {

@@ -62,7 +62,7 @@ and then a sign with a picture of the place and its name fades in, stays and fad
 can move again. In this port the fade and the loading run up to eight times faster, always. And
 the **Faster area changes** mod (launcher > Mods, off by default) makes a change of area almost
 instant: no fades, faster loading behind the black, and no sign, so the new area appears as soon as
-it has loaded. **Ultra-fast area changes** goes a little further, about 0.2 s less each time, by
+it has loaded. Its **Ultra-fast** setting goes a little further, about 0.2 s less each time, by
 cutting the old music instead of letting it fade out.
 
 | The sign the mod takes away |

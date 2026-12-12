@@ -608,7 +608,7 @@ void ResetControls() {
 // the speed mods' percentage (from 100, the original game, to 500) and how many times the affection
 // cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
-                              "fast_area_change",     "ultra_fast_area_change", "skip_startup_logos",
+                              "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
                               "save_state_buttons",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
@@ -627,7 +627,8 @@ bool ModSettingAllowed(const std::string& name, int value) {
 }
 // Settings that are a yes or no, in a line of their own in [mods] (true or false); the page knows
 // what each is while its line is missing.
-const char* const kModYesNo[] = {"free_camera_talk"};
+// ultra_fast_area_change is the setting of fast_area_change: with it on Yes, the old music stops at once.
+const char* const kModYesNo[] = {"free_camera_talk", "ultra_fast_area_change"};
 // "no_place_sign" was a mod of its own until 0.2.8 and is now part of "fast_area_change": its line,
 // when it says true, still turns that one on, and goes away when the player switches it.
 constexpr const char* kOldNoPlaceSign = "no_place_sign";
@@ -903,12 +904,6 @@ bool HandleSettingsMessage(const std::map<std::string, std::string>& message, bo
             const bool on = Field(message, "value") == "true";
             config.Set("mods", name, on ? "true" : "false");
             if (name == "fast_area_change") config.Remove("mods", kOldNoPlaceSign);
-            // The two area change mods are one or the other: turning one on turns the other off.
-            if (on && name == "fast_area_change") config.Set("mods", "ultra_fast_area_change", "false");
-            if (on && name == "ultra_fast_area_change") {
-                config.Set("mods", "fast_area_change", "false");
-                config.Remove("mods", kOldNoPlaceSign);
-            }
             config.Save();
         }
     } else if (cmd == "setModSetting") {

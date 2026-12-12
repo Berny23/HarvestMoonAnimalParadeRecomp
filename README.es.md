@@ -62,7 +62,7 @@ aparece un letrero con un dibujo del lugar y su nombre, que se queda un rato y s
 de que puedas moverte. En este port el fundido y la carga van hasta ocho veces más rápido, siempre.
 Y el mod **Transiciones más rápidas** (launcher > Mods, apagado de inicio) hace el cambio de zona
 casi instantáneo: sin fundidos, con la carga en negro más rápida y sin el letrero, así que la zona
-nueva aparece en cuanto termina de cargar. **Transiciones ultrarrápidas** va un poco más allá, unos
+nueva aparece en cuanto termina de cargar. Con su ajuste **Ultrarrápidas** va un poco más allá, unos
 0.2 s menos cada vez, cortando la música anterior en vez de dejar que se desvanezca.
 
 | El letrero que quita el mod |
