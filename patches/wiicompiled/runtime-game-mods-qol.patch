@@ -302,14 +302,15 @@ index bbd9a1f..20c6e06 100644
 +double AnimalParadeActionSpeed();
 diff --git a/runtime/src/hle/game_mods/fast_transitions.cpp b/runtime/src/hle/game_mods/fast_transitions.cpp
 new file mode 100644
-index 0000000..2568bb3
+index 0000000..3d048a6
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/fast_transitions.cpp
-@@ -0,0 +1,361 @@
-+// Harvest Moon: Animal Parade mods "fast_area_change" and "skip_startup_logos": less waiting between
-+// areas and at start. Each off unless Config.toml says
+@@ -0,0 +1,451 @@
++// Harvest Moon: Animal Parade mods "fast_area_change", "ultra_fast_area_change" and
++// "skip_startup_logos": less waiting between areas and at start. Each off unless Config.toml says
 +//   [mods]
 +//   fast_area_change = true
++//   ultra_fast_area_change = true
 +//   skip_startup_logos = true
 +// The ideas, and the addresses they start from, come from xArtXtrAx's proposal (pull request #10).
 +//
@@ -342,6 +343,14 @@ index 0000000..2568bb3
 +//  - the music fade of step 2 takes 6 frames instead of 30 (a fifth of a second), so step 3 waits
 +//    less;
 +//  - step 3 waits 1 frame after taking the old area down instead of 5.
++// ultra_fast_area_change does all of that (with fast_area_change on or off) and gives up the music's
++// real pace for less time on the black screen, as xArtXtrAx's follow-up proposed:
++//  - the music fade of step 2 takes 1 frame: the old music stops at once (a cut you can hear);
++//  - sounds are not held to their real pace while the change runs faster than normal: their fades
++//    move on with the game's frames, so step 3 does not wait a fifth of a second of real time for
++//    the music to end.
++// Every change of area writes a line to the log with the time its steps took ([area-change]), with
++// either mod or none, so that they can be compared.
 +//
 +// The wipes (animal_parade_loading.cpp): the manager at 0x80502148 keeps 7, pointers at +0x18. In
 +// each: +0x58 its length and +0x5C the time gone, in seconds; +0x74 is 1 once it has ended. Every frame
@@ -390,6 +399,7 @@ index 0000000..2568bb3
 +constexpr uint32_t kWipeLength = 0x58;
 +constexpr int kLoadingSpeed = 24;
 +constexpr uint32_t kMusicFadeFrames = 6;
++constexpr uint32_t kUltraMusicFadeFrames = 1;
 +
 +constexpr int kLogoSpeed = 30;
 +constexpr std::chrono::seconds kLongestLogos{20};
@@ -404,8 +414,20 @@ index 0000000..2568bb3
 +    return on;
 +}
 +
++// ultra_fast_area_change: as Config.toml says when the game starts, then as the F10 menu sets it
++// (SetUltraAreaChange).
++std::atomic_bool& UltraSwitch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled("ultra_fast_area_change")};
++    return on;
++}
++
++bool UltraEnabled() {
++    return UltraSwitch().load(std::memory_order_relaxed);
++}
++
++// What fast_area_change does: either mod asks for it.
 +bool AreaChangeEnabled() {
-+    return AreaChangeSwitch().load(std::memory_order_relaxed);
++    return AreaChangeSwitch().load(std::memory_order_relaxed) || UltraEnabled();
 +}
 +
 +bool LogosEnabled() {
@@ -434,6 +456,59 @@ index 0000000..2568bb3
 +    return Clock::now().time_since_epoch().count() < g_areaChangeUntil.load(std::memory_order_relaxed);
 +}
 +
++// The [area-change] log line: when the change started and when it reached step 2 (the screen is
++// black), step 4 (the old area is down) and step 14 (the new area fades in).
++struct AreaChangeTimes {
++    bool running = false;
++    bool notDone = false;  // the step function said "not done" at least once
++    Clock::time_point start{};
++    Clock::time_point black{};
++    Clock::time_point building{};
++    Clock::time_point fadingIn{};
++};
++AreaChangeTimes g_times;
++
++void NoteStep(uint32_t step) {
++    const Clock::time_point now = Clock::now();
++    if (!g_times.running) {
++        g_times = AreaChangeTimes{};
++        g_times.running = true;
++        g_times.start = now;
++    }
++    if (step >= 2 && g_times.black == Clock::time_point{}) {
++        g_times.black = now;
++    }
++    if (step >= 4 && g_times.building == Clock::time_point{}) {
++        g_times.building = now;
++    }
++    if (step >= 14 && g_times.fadingIn == Clock::time_point{}) {
++        g_times.fadingIn = now;
++    }
++}
++
++void LogAreaChange(uint32_t function) {
++    const bool changed = g_times.running && g_times.notDone;
++    g_times.running = false;
++    if (!changed) {
++        return;
++    }
++    const Clock::time_point end = Clock::now();
++    const auto ms = [](Clock::time_point from, Clock::time_point to) -> long long {
++        if (from == Clock::time_point{} || to == Clock::time_point{}) {
++            return -1;
++        }
++        return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
++    };
++    const Clock::time_point fadingIn = g_times.fadingIn == Clock::time_point{} ? end : g_times.fadingIn;
++    RT_LOG(RT_TAG_VI) << "[area-change] 0x" << std::hex << function << std::dec << ": " << ms(g_times.start, end)
++                      << " ms (fade out " << ms(g_times.start, g_times.black) << ", music and old area "
++                      << ms(g_times.black, g_times.building) << ", new area " << ms(g_times.building, fadingIn)
++                      << ", fade in " << ms(fadingIn, end) << ")"
++                      << (UltraEnabled() ? ", ultra_fast_area_change"
++                                         : AreaChangeEnabled() ? ", fast_area_change" : ", no mod")
++                      << std::endl;
++}
++
 +// Sound fades. Each sound's fades may move once per frame of the game at normal speed (measured while
 +// it runs at normal speed; a frame is 1/30 s): a sound earns real time between its fade steps and
 +// spends a frame's worth on each. Real time, not a count of frames: while loading, the game runs as
@@ -458,6 +533,10 @@ index 0000000..2568bb3
 +    const double since =
 +        clock.last == Clock::time_point{} ? g_frameSeconds : std::chrono::duration<double>(now - clock.last).count();
 +    clock.last = now;
++    if (fast && UltraEnabled()) {
++        clock.earned = 0.0;
++        return false;
++    }
 +    if (!fast) {
 +        if (VI_HLE_CurrentSpeed() <= 1 && since > 0.005 && since < 0.1) {
 +            g_frameSeconds += (since - g_frameSeconds) * 0.02;
@@ -566,10 +645,16 @@ index 0000000..2568bb3
 +
 +void SetAreaChange(bool on) {
 +    AreaChangeSwitch().store(on, std::memory_order_relaxed);
-+    VI_HLE_SetFastLoadingSpeed(on ? kLoadingSpeed : 0);
++    VI_HLE_SetFastLoadingSpeed(AreaChangeEnabled() ? kLoadingSpeed : 0);
++}
++
++void SetUltraAreaChange(bool on) {
++    UltraSwitch().store(on, std::memory_order_relaxed);
++    VI_HLE_SetFastLoadingSpeed(AreaChangeEnabled() ? kLoadingSpeed : 0);
 +}
 +
 +void BeforeAreaChangeStep(uint32_t function) {
++    NoteStep(Memory::Read32(kStep));
 +    if (!AreaChangeEnabled()) {
 +        return;
 +    }
@@ -585,8 +670,13 @@ index 0000000..2568bb3
 +    g_inStep = true;
 +}
 +
-+void AfterAreaChangeStep(CpuContext* ctx) {
++void AfterAreaChangeStep(uint32_t function, CpuContext* ctx) {
 +    g_inStep = false;
++    if (ctx->gpr[3] != 0) {
++        g_times.notDone = true;
++    } else {
++        LogAreaChange(function);
++    }
 +    if (!AreaChangeEnabled()) {
 +        return;
 +    }
@@ -615,11 +705,11 @@ index 0000000..2568bb3
 +FOREIGN_GAME_WRAPPER(RBIEE9, 80104094, AnimalParadeWipeUpdate);
 +
 +// 0x8021D6D4 (frames in r3): fades the music out. Inside a change of area it takes a fifth of a
-+// second.
++// second, or a frame with ultra_fast_area_change.
 +extern "C" void AnimalParadeFadeOutMusic(CpuContext* ctx) {
 +    using namespace FastTransitions;
 +    if (g_inStep && AreaChangeEnabled()) {
-+        ctx->gpr[3] = std::min(ctx->gpr[3], kMusicFadeFrames);
++        ctx->gpr[3] = std::min(ctx->gpr[3], UltraEnabled() ? kUltraMusicFadeFrames : kMusicFadeFrames);
 +    }
 +    GuestFunctions::BaseTranslation(0x8021D6D4u)(ctx);
 +}
@@ -669,7 +759,7 @@ index 0000000..2568bb3
 +FOREIGN_GAME_WRAPPER(RBIEE9, 8004D470, AnimalParadeFrameTime);
 diff --git a/runtime/src/hle/game_mods/fast_transitions.h b/runtime/src/hle/game_mods/fast_transitions.h
 new file mode 100644
-index 0000000..0b3b780
+index 0000000..48ae148
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/fast_transitions.h
 @@ -0,0 +1,17 @@
@@ -687,7 +777,7 @@ index 0000000..0b3b780
 +
 +// Before and after one step of a change of area (0x801259F4 or 0x80126B84).
 +void BeforeAreaChangeStep(uint32_t function);
-+void AfterAreaChangeStep(CpuContext* ctx);
++void AfterAreaChangeStep(uint32_t function, CpuContext* ctx);
 +
 +} // namespace FastTransitions
 diff --git a/runtime/src/hle/game_mods/free_camera.cpp b/runtime/src/hle/game_mods/free_camera.cpp
@@ -781,10 +871,10 @@ index 73b5232..1fae8f0 100644
          const uint32_t camera = ctx->gpr[3];
 diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
 new file mode 100644
-index 0000000..b167a62
+index 0000000..14c1601
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/mods_menu.cpp
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,191 @@
 +// The F10 menu's Mods: the launcher's mods (launcher/web/launcher.js, the same names and order), each
 +// with a checkbox, and the speed of the two speed mods. Every change is written to Config.toml [mods]
 +// as the launcher writes it, so it is kept for the next start. The mods that can take a change while
@@ -824,6 +914,10 @@ index 0000000..b167a62
 +Mod g_qualityOfLife[] = {
 +    {"fast_area_change", "Faster area changes", "No fades to black or area sign when you change area.",
 +     FastTransitions::SetAreaChange, nullptr, nullptr},
++    {"ultra_fast_area_change", "Ultra-fast area changes",
++     "Faster area changes, with even less black screen: the old music stops at once instead of fading out. "
++     "Turning it on turns Faster area changes off.",
++     FastTransitions::SetUltraAreaChange, nullptr, nullptr},
 +    {"skip_startup_logos", "No startup logos", "The game opens straight at the title screen.", nullptr, nullptr,
 +     nullptr},
 +    {"no_button_prompts", "No button prompts on the field",
@@ -882,6 +976,34 @@ index 0000000..b167a62
 +    ImGui::TextDisabled("Applies the next time the game starts.");
 +}
 +
++// The two area change mods are one or the other, as in the launcher: turning one on turns the other
++// off. The mod a mod cannot go with, or null.
++const char* OffWith(const std::string& key) {
++    if (key == "fast_area_change") {
++        return "ultra_fast_area_change";
++    }
++    if (key == "ultra_fast_area_change") {
++        return "fast_area_change";
++    }
++    return nullptr;
++}
++
++void TurnOff(const char* key) {
++    for (Mod& other : g_qualityOfLife) {
++        if (std::string(other.key) != key || !other.on) {
++            continue;
++        }
++        other.on = false;
++        RuntimeConfigFile::SetModEnabled(other.key, false);
++        if (std::string(other.key) == "fast_area_change") {
++            RuntimeConfigFile::SetModEnabled("no_place_sign", false);
++        }
++        if (other.apply != nullptr) {
++            other.apply(false);
++        }
++    }
++}
++
 +void DrawMod(Mod& mod) {
 +    ImGui::PushID(mod.key);
 +    if (ImGui::Checkbox(mod.name, &mod.on)) {
@@ -891,6 +1013,10 @@ index 0000000..b167a62
 +        }
 +        if (mod.apply != nullptr) {
 +            mod.apply(mod.on);
++        }
++        const char* offWith = OffWith(mod.key);
++        if (mod.on && offWith != nullptr) {
++            TurnOff(offWith);
 +        }
 +        if (mod.applySpeed != nullptr) {
 +            mod.applySpeed(mod.on, mod.percent);
@@ -942,10 +1068,10 @@ index 0000000..b167a62
 +} // namespace ModsMenu
 diff --git a/runtime/src/hle/game_mods/mods_menu.h b/runtime/src/hle/game_mods/mods_menu.h
 new file mode 100644
-index 0000000..a945c0f
+index 0000000..5d697db
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/mods_menu.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,22 @@
 +#pragma once
 +
 +// The F10 menu's Mods (mods_menu.cpp) turns these mods on and off, and changes their speeds, while
@@ -954,6 +1080,8 @@ index 0000000..a945c0f
 +namespace FastTransitions {
 +// fast_area_change (fast_transitions.cpp).
 +void SetAreaChange(bool on);
++// ultra_fast_area_change (fast_transitions.cpp).
++void SetUltraAreaChange(bool on);
 +} // namespace FastTransitions
 +
 +namespace NoButtonPrompts {
@@ -1011,7 +1139,7 @@ index e3b3fda..e55306f 100644
  
  // 0x801504DC: draw one button prompt (its picture and its word).
 diff --git a/runtime/src/hle/game_mods/no_place_sign.cpp b/runtime/src/hle/game_mods/no_place_sign.cpp
-index e8ab5aa..eab0f1f 100644
+index e8ab5aa..d92bd06 100644
 --- a/runtime/src/hle/game_mods/no_place_sign.cpp
 +++ b/runtime/src/hle/game_mods/no_place_sign.cpp
 @@ -1,7 +1,9 @@
@@ -1067,7 +1195,7 @@ index e8ab5aa..eab0f1f 100644
 -    }
 +    FastTransitions::BeforeAreaChangeStep(function);
      GuestFunctions::BaseTranslation(function)(ctx);
-+    FastTransitions::AfterAreaChangeStep(ctx);
++    FastTransitions::AfterAreaChangeStep(function, ctx);
  }
  
  } // namespace

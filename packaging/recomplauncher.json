@@ -375,13 +375,39 @@
           "label": "On",
           "set": {
             "mods/fast_area_change": "true",
-            "mods/no_place_sign": "false"
+            "mods/no_place_sign": "false",
+            "mods/ultra_fast_area_change": "false"
           }
         }
       ],
       "defaults": {
         "mods/fast_area_change": "false",
         "mods/no_place_sign": "false"
+      }
+    },
+    {
+      "id": "ultra_fast_area_change",
+      "label": "Ultra-fast area changes",
+      "help": "Everything Faster area changes does (turning it on turns that one off: they are one or the other), and the change of area no longer waits for the old music to fade out: it stops at once, and you can hear the cut. Each change of area spends about 0.2 s less on the black screen. Being tested.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/ultra_fast_area_change": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/ultra_fast_area_change": "true",
+            "mods/fast_area_change": "false",
+            "mods/no_place_sign": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/ultra_fast_area_change": "false"
       }
     },
     {

@@ -16,7 +16,7 @@ Every mod is off until it is turned on, so out of the box the game is the origin
 the launcher applies the next time the game starts.
 
 While playing, the game's **F10** menu has the same mods under **Mods**
-(`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster area changes,
+(`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster and ultra-fast area changes,
 no button prompts and the two speed mods change at once; no startup logos,
 romance for everyone and the free camera act when the game opens, so the menu says they apply the
 next time it starts.
@@ -203,7 +203,7 @@ What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_plac
 
 Tried: on a Windows ARM PC, crossing several areas.
 
-### Faster area changes and no startup logos (`fast_area_change`, `skip_startup_logos`)
+### Faster and ultra-fast area changes, no startup logos (`fast_area_change`, `ultra_fast_area_change`, `skip_startup_logos`)
 
 Quality of life, each off until turned on. The ideas, and the addresses they start from, come from
 xArtXtrAx's proposal (pull request #10).
@@ -213,6 +213,12 @@ xArtXtrAx's proposal (pull request #10).
   speed instead of 8. The music still changes as in the original game: the old one fades out at its
   own pace while the new one starts. The new area still loads everything it needs. And the place
   sign (above) is not shown, so a change of area is almost instant.
+- `ultra_fast_area_change` (xArtXtrAx's follow-up in the same pull request): everything
+  `fast_area_change` does (the two are one or the other: turning one on, in the launcher or in F10,
+  turns the other off), and the change of area no longer waits for the old music to fade out: it
+  stops at once, and you can hear the cut. For players who prefer speed to smooth music. Measured on a Windows ARM PC going into and out of the farmhouse: about
+  210 ms of every change was that wait; with this mod it is about 20 ms, so going in takes
+  0.17 to 0.26 s instead of 0.38, and going out 0.44 to 0.51 s instead of 0.62 to 0.84.
 - `skip_startup_logos`: when the game opens, the health and safety screen and the companies' logos
   no longer show: as soon as it has loaded, the game goes straight to the title screen, whose film
   and music keep their pace. On one PC the title screen's film now starts about 5 s after the
@@ -243,6 +249,14 @@ What the game does, and what the mods change (`runtime/src/hle/game_mods/fast_tr
   a second of music fading out would last 40 ms and sound cut. While a change of area runs faster
   than normal (`VI_HLE_CurrentSpeed`), they move once per 1/30 s of real time: while loading, the
   game runs as fast as the computer lets it, rarely the full 24 times.
+- `ultra_fast_area_change` turns on all of the above and changes two things: the music fade of step 2
+  takes 1 frame instead of 6, and while a change of area runs faster than normal the sounds' fades
+  are not held to their real pace, so they move on with the game's frames and step 3 finds the music
+  ended almost at once.
+- Every change of area writes a line to the log, with either mod or none, with the time it took and
+  its parts: `[area-change] 0x801259f4: 250 ms (fade out 15, music and old area 21, new area 194,
+  fade in 18), ultra_fast_area_change`. "Music and old area" is steps 2 and 3; "new area" is 4 to 13,
+  the real loading, which no mod shortens.
 - Frame interpolation does not count the frames made while the game runs faster than normal (fast
   loading, the fast-forward key, the boost at start), nor the first one after (`hle/vi.cpp`). Those
   frames last several of their shortened retraces by design; counted, they looked like a computer
@@ -473,7 +487,7 @@ Todos los mods empiezan apagados, así que de inicio el juego es el original. Un
 launcher se aplica la próxima vez que se abre el juego.
 
 Mientras juegas, el menú **F10** del juego tiene los mismos mods en **Mods**
-(`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas,
+(`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas y ultrarrápidas,
 sin avisos de botones y los dos mods de velocidad cambian al momento; sin logos al
 inicio, amor para todos y la cámara libre actúan al abrir el juego, así que el menú dice que se
 aplican la próxima vez que se abra.
@@ -665,7 +679,7 @@ Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_place_sig
 
 Probado: en una PC Windows ARM, cruzando varias zonas.
 
-### Transiciones más rápidas y sin logos al inicio (`fast_area_change`, `skip_startup_logos`)
+### Transiciones más rápidas y ultrarrápidas, sin logos al inicio (`fast_area_change`, `ultra_fast_area_change`, `skip_startup_logos`)
 
 Calidad de vida, cada uno apagado hasta que se activa. Las ideas, y las direcciones de las que
 parten, vienen de la propuesta de xArtXtrAx (pull request #10).
@@ -675,6 +689,12 @@ parten, vienen de la propuesta de xArtXtrAx (pull request #10).
   en vez de 8. La música sigue cambiando como en el juego original: la anterior baja a su ritmo
   mientras empieza la nueva. La zona nueva carga todo lo que necesita, como siempre. Y no sale
   el letrero del lugar (arriba), así que el cambio de zona es casi instantáneo.
+- `ultra_fast_area_change` (la propuesta siguiente de xArtXtrAx en el mismo pull request): todo lo de
+  `fast_area_change` (es uno u otro: prender uno, en el launcher o en F10, apaga el otro), y además
+  el cambio de zona ya no espera a que la música anterior baje: se corta de golpe, y el corte se
+  oye. Para quien prefiere velocidad a una música suave. Medido en una PC con Windows ARM entrando y saliendo de la casa de la granja: unos
+  210 ms de cada cambio eran esa espera; con este mod son unos 20 ms, así que entrar toma de 0.17 a
+  0.26 s en vez de 0.38, y salir de 0.44 a 0.51 s en vez de 0.62 a 0.84.
 - `skip_startup_logos`: al abrir el juego ya no salen la pantalla de salud y seguridad ni los logos
   de las compañías: en cuanto termina de cargar, el juego pasa directo a la pantalla de título, con
   su video y su música a su ritmo. En una PC, el video de la pantalla de título ahora empieza unos 5 s
@@ -706,6 +726,14 @@ Qué hace el juego y qué cambian los mods (`runtime/src/hle/game_mods/fast_tran
   cambio de zona va más rápido de lo normal (`VI_HLE_CurrentSpeed`), avanzan una vez cada 1/30 s de
   tiempo real: mientras carga, el juego va tan rápido como la PC le deja, pocas veces las 24 veces
   completas.
+- `ultra_fast_area_change` prende todo lo anterior y cambia dos cosas: la música del paso 2 baja en
+  1 cuadro en vez de 6, y mientras un cambio de zona va más rápido de lo normal los fundidos de los
+  sonidos no se frenan a su ritmo real, así que avanzan con los cuadros del juego y el paso 3
+  encuentra la música terminada casi al momento.
+- Cada cambio de zona escribe una línea en el log, con cualquiera de los dos mods o sin ninguno, con
+  lo que tardó y sus partes: `[area-change] 0x801259f4: 250 ms (fade out 15, music and old area 21,
+  new area 194, fade in 18), ultra_fast_area_change`. "Music and old area" son los pasos 2 y 3;
+  "new area" son del 4 al 13, la carga de verdad, que ningún mod acorta.
 - La interpolación de cuadros no cuenta los cuadros hechos mientras el juego va más rápido de lo
   normal (la carga rápida, la tecla de avance rápido, el inicio acelerado), ni el primero después
   (`hle/vi.cpp`). Esos cuadros duran varias de sus vueltas de pantalla, acortadas, a propósito;
