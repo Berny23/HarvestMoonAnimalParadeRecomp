@@ -278,6 +278,21 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-interpolation-30fps.patch` deja que la
   interpolación de cuadros inserte cuadros en un juego que va a 30 FPS, como
   este, y no solo en uno de 60.
+- `patches/wiicompiled/aurora-interpolation-shared-camera.patch` (va después de
+  los demás parches de aurora) arregla dos cosas del cuadro insertado que la
+  interpolación dejaba en el lugar del cuadro siguiente mientras el resto iba a
+  mitad de camino, y que por eso parpadeaban:
+  - las matrices de textura que proyectan la posición o la normal del vértice
+    (una sombra o una luz puesta sobre el suelo) ahora también se mezclan,
+    aunque se muevan más de una textura entera en un cuadro: la sombra de un
+    personaje cubre un trozo chico del mundo, y al correr su matriz avanza más
+    que eso (la sombra bajo los pies parpadeaba al correr en la mina de Garmon).
+    Las que mueven coordenadas de textura (una textura que se desplaza o cambia
+    de cuadro) se dejan como están;
+  - un dibujo que no encuentra pareja en el cuadro anterior sigue el movimiento
+    de otro que sí la encontró y usa la misma matriz.
+  El registro lo cuenta cada 300 cuadros (`texgen matrices projecting ...` y
+  `unpaired one-matrix draws, ...`).
 - `patches/wiicompiled/aurora-wide-picture.patch` es la pantalla ancha: ensancha
   la imagen que el juego dibuja en 4:3 y deja en su lugar lo que el juego copia
   de una parte de la imagen (sombras, el brillo). Un dibujo plano que podría
@@ -479,6 +494,7 @@ git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/auro
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
+git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-shared-camera.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
 
 # Desde harvest-moon-ap-recomp: el mapa de funciones y la capa.
@@ -978,6 +994,21 @@ instead of stretches:
 - `patches/wiicompiled/aurora-interpolation-30fps.patch` lets frame
   interpolation insert frames into a game that runs at 30 FPS, like this one,
   and not only into one at 60.
+- `patches/wiicompiled/aurora-interpolation-shared-camera.patch` (applied after
+  the other aurora patches) fixes two things the inserted frame left where the
+  next frame has them while everything else was halfway there, which made them
+  flicker:
+  - texture matrices that project the vertex position or normal (a shadow or a
+    light laid over the ground) are now blended too, even when they move by more
+    than a whole texture in one frame: a character's shadow covers a small piece
+    of the world, and running moves its matrix further than that (the shadow
+    under the player's feet flickered while running in Garmon Mine). Those that
+    move texture coordinates (a scrolling or flipbook texture) are left as they
+    are;
+  - a draw with no partner in the previous frame follows the motion of one that
+    has a partner and uses the same matrix.
+  Every 300 frames the log counts both (`texgen matrices projecting ...` and
+  `unpaired one-matrix draws, ...`).
 - `patches/wiicompiled/aurora-wide-picture.patch` is the wide screen: it widens
   the picture the game draws in 4:3 and leaves where they are the parts of the
   picture the game copies (shadows, the glow). A flat draw that could be one of
@@ -1088,6 +1119,7 @@ git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aur
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
+git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-shared-camera.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
 
 # From harvest-moon-ap-recomp: the function map and the layer.
