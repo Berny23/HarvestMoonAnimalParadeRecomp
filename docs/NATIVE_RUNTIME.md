@@ -362,6 +362,20 @@ explícita en lugar de tramos:
   cuántos MB y cuánto tardaron), las lecturas del disco (cuántas, MB, tiempo y
   el último archivo) y qué de eso se llevó la mayor parte. Así el log de un
   jugador con tirones dice si son shaders, texturas, el disco o el propio juego.
+- `patches/wiicompiled/runtime-save-state-guest-hold.patch` no deja correr
+  código del juego a mitad de guardar o cargar un estado. Cuando el runtime
+  espera al dibujo (aurora o el hilo de GX), aprovecha la espera para mover
+  VI, alarmas y audio (`ServiceGuestTimingDuringAuroraFrameWait`, `main.cpp`).
+  Cargar también espera al dibujo (al poner de vuelta el estado de GX y vaciar
+  las cachés de la memoria que cambió), y entonces corría código del juego con
+  la memoria ya del estado pero el Bluetooth todavía de esta ejecución: el
+  juego recibía la respuesta de una lectura del Wii Remote que el estado no
+  tenía, su librería USB liberaba dos veces el mismo bloque (`USB ERR:
+  iosFree(1, ...) failed: -4` en el log) y el control dejaba de responder,
+  aunque F10 seguía funcionando (issue #20). Ahora esas esperas no atienden
+  nada mientras trabaja un estado (`SaveStates::Busy()`). Pasaba de vez en
+  cuando, sobre todo al cargar varias veces seguidas; en una prueba de 32
+  cargas ya no salió.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1136,6 +1150,19 @@ instead of stretches:
   and time), the reads of the disc (count, MB, time and the last file) and
   which of these took most of it. A log from a player with stutters then says
   whether they come from shaders, textures, the disc or the game itself.
+- `patches/wiicompiled/runtime-save-state-guest-hold.patch` lets no game code
+  run in the middle of saving or loading a state. When the runtime waits on
+  drawing (aurora or the GX thread), it uses the wait to keep VI, alarms and
+  audio moving (`ServiceGuestTimingDuringAuroraFrameWait`, `main.cpp`). A load
+  waits on drawing too (putting the GX state back, dropping the caches of the
+  memory it changed), and game code then ran with the memory already the
+  state's but the Bluetooth still this run's: the game got the answer to a Wii
+  Remote read the state did not have, its USB library freed the same block
+  twice (`USB ERR: iosFree(1, ...) failed: -4` in the log) and the controller
+  stopped responding, while F10 still worked (issue #20). Now those waits
+  service nothing while a state is at work (`SaveStates::Busy()`). It happened
+  now and then, mostly when loading several times in a row; a test of 32 loads
+  no longer showed it.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

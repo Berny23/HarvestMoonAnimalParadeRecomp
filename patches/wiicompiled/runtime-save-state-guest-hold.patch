@@ -1,0 +1,48 @@
+diff --git a/runtime/include/save_states.h b/runtime/include/save_states.h
+index e400ad1..67bbfec 100644
+--- a/runtime/include/save_states.h
++++ b/runtime/include/save_states.h
+@@ -33,6 +33,10 @@ constexpr int kSlotCount = 3;
+ // True where they can work at all (every platform).
+ bool Supported();
+ 
++// True while a save or a load is copying or putting back the game, on its own host context. No guest
++// code may run then, not even the timing that a wait on the renderer services (main.cpp).
++bool Busy();
++
+ // Asks for a save to or a load from a slot (0 to kSlotCount - 1); the newest ask wins.
+ void RequestSave(int slot);
+ void RequestLoad(int slot);
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index e7c0729..1bea730 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -174,6 +174,13 @@ void ServiceGuestTimingDuringAuroraFrameWait() {
+     if (!t_runningGuest) {
+         return;
+     }
++    // A save or a load waits on the renderer too (putting the GX state back, dropping the caches of
++    // the memory it replaced). Guest code run from here then would land in a game half put back:
++    // its memory already the state's, the runtime's own parts (the Bluetooth transfers among them)
++    // still this run's. The game's USB library then freed a block twice, and the Wii Remote stopped.
++    if (SaveStates::Busy()) {
++        return;
++    }
+     // Aurora can block inside FIFO drains before control returns to GX HLE, for as long as a
+     // whole display period. Keep VI retraces, alarms and audio moving at wall-clock cadence here
+     // while still suppressing guest rescheduling and recursive Aurora work.
+diff --git a/runtime/src/save_states.cpp b/runtime/src/save_states.cpp
+index 242c1e4..b40413a 100644
+--- a/runtime/src/save_states.cpp
++++ b/runtime/src/save_states.cpp
+@@ -1430,6 +1430,10 @@ bool Supported() {
+     return true;
+ }
+ 
++bool Busy() {
++    return g_jobOp != Op::None;
++}
++
+ void RequestSave(int slot) {
+     Request(Op::Save, slot);
+ }
