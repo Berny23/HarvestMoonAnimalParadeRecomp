@@ -351,6 +351,17 @@ explícita en lugar de tramos:
   renderer, y «Try it again» borra lo anotado. No detecta un renderer que
   dibuja mal sin fallar (el mundo negro de Adreno, el parpadeo de PowerVR): para
   esos sigue la lista de GPUs de arriba.
+- `patches/wiicompiled/aurora-slow-frame-causes.patch` y
+  `patches/wiicompiled/runtime-slow-frame-causes.patch` dicen en qué se fue el
+  tiempo de cada cuadro lento. El aviso `[frame-watch] ... slow frame` (un
+  cuadro de más de 90 ms) ahora trae una segunda línea con lo ocupado que
+  estuvo cada hilo en ese cuadro (el del juego, el de GX, el de la FIFO y el de
+  dibujo), los shaders que se construyeron y cuánto esperaron por ellos los
+  dibujos (o cuántos dibujos se dejaron fuera con «Skip draws while shaders
+  compile»), las texturas que se convirtieron y subieron a la tarjeta (cuántas,
+  cuántos MB y cuánto tardaron), las lecturas del disco (cuántas, MB, tiempo y
+  el último archivo) y qué de eso se llevó la mayor parte. Así el log de un
+  jugador con tirones dice si son shaders, texturas, el disco o el propio juego.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1115,6 +1126,16 @@ instead of stretches:
   again" clears what was written down. It cannot see a renderer that draws
   wrong without failing (Adreno's black world, PowerVR's flashing): those still
   need the GPU list above.
+- `patches/wiicompiled/aurora-slow-frame-causes.patch` and
+  `patches/wiicompiled/runtime-slow-frame-causes.patch` tell what each slow
+  frame spent its time on. The `[frame-watch] ... slow frame` note (a frame
+  over 90 ms) now has a second line with how busy each thread was in that frame
+  (game, GX, FIFO and render), the shaders built and how long draws waited for
+  them (or how many draws were left out with "Skip draws while shaders
+  compile"), the textures converted and handed to the graphics card (count, MB
+  and time), the reads of the disc (count, MB, time and the last file) and
+  which of these took most of it. A log from a player with stutters then says
+  whether they come from shaders, textures, the disc or the game itself.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

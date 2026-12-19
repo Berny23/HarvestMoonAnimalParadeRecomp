@@ -1,0 +1,195 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index b47525a..4187f25 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -203,6 +203,22 @@ typedef struct {
+ } AuroraThreadLoad;
+ void aurora_get_thread_load(AuroraThreadLoad* load);
+ 
++// Running totals of the work that can make one frame take long, so a slow frame can be told apart:
++// shaders built (and the time spent building them, on the shader threads), the time draws waited for a
++// shader still being built, draws left out because their shader was not ready yet ("Skip draws while
++// shaders compile"), and textures converted and handed to the graphics card (count, bytes and time).
++// Two readings apart tell what happened in between.
++typedef struct {
++  uint64_t shadersBuilt;
++  uint64_t shaderBuildNanos;
++  uint64_t shaderWaitNanos;
++  uint64_t drawsSkipped;
++  uint64_t texturesLoaded;
++  uint64_t textureBytes;
++  uint64_t textureNanos;
++} AuroraFrameWork;
++void aurora_get_frame_work(AuroraFrameWork* work);
++
+ typedef enum {
+   AURORA_METALFX_DISABLED,
+   AURORA_METALFX_UNSUPPORTED,
+diff --git a/lib/gfx/frame_work.hpp b/lib/gfx/frame_work.hpp
+new file mode 100644
+index 0000000..0a174a1
+--- /dev/null
++++ b/lib/gfx/frame_work.hpp
+@@ -0,0 +1,28 @@
++#pragma once
++
++#include "aurora/aurora.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++// Running totals of the work that can make one frame take long, read with aurora_get_frame_work:
++// shaders built, the time draws waited for one still being built, draws left out because theirs was
++// not ready, and the textures converted and handed to the graphics card.
++namespace aurora::gfx::frame_work {
++
++inline std::atomic<uint64_t> g_shadersBuilt{0};
++inline std::atomic<uint64_t> g_shaderBuildNanos{0};
++inline std::atomic<uint64_t> g_shaderWaitNanos{0};
++inline std::atomic<uint64_t> g_drawsSkipped{0};
++inline std::atomic<uint64_t> g_texturesLoaded{0};
++inline std::atomic<uint64_t> g_textureBytes{0};
++inline std::atomic<uint64_t> g_textureNanos{0};
++
++inline uint64_t nanos_since(std::chrono::steady_clock::time_point start) noexcept {
++  const auto count =
++      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
++  return count > 0 ? static_cast<uint64_t>(count) : 0;
++}
++
++} // namespace aurora::gfx::frame_work
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+index e349eed..cbd9d6c 100644
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "clear.hpp"
+ #include "frame_packet.hpp"
++#include "frame_work.hpp"
+ #include "resources.hpp"
+ #include "hash.hpp"
+ #include "../gx/pipeline.hpp"
+@@ -445,6 +446,7 @@ static std::optional<PendingPipeline> take_pending_pipeline(PipelineRef hash) {
+ 
+ static void notify_pipeline_ready(bool queued, uint32_t pipelineCount) {
+   createdPipelines += pipelineCount;
++  frame_work::g_shadersBuilt.fetch_add(std::max(1u, pipelineCount), std::memory_order_relaxed);
+   if (queued && --queuedPipelines == 0 && g_gpuCachePrunePending.exchange(false, std::memory_order_acq_rel)) {
+     // Prune GPU cache entries after fully loading the pipeline cache.
+     webgpu::cache_prune();
+@@ -1027,7 +1029,9 @@ static void pipeline_worker() {
+       pending = std::move(source.front());
+       source.pop_front();
+     }
++    const auto buildStart = std::chrono::steady_clock::now();
+     auto result = pending.create();
++    frame_work::g_shaderBuildNanos.fetch_add(frame_work::nanos_since(buildStart), std::memory_order_relaxed);
+     const auto pipelineCount = result.pipeline_count();
+     {
+       std::lock_guard lock{g_pipelineMutex};
+@@ -1282,19 +1286,29 @@ static void move_pending_pipeline_to_front(PipelineRef hash) {
+ 
+ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+   std::unique_lock guard{g_pipelineMutex};
++  // The time a draw waits here for its shader is what a frame loses to a shader being built
++  // (aurora_get_frame_work).
++  const auto waitStart = std::chrono::steady_clock::now();
++  bool waited = false;
+   if (g_requiredPipelines.contains(ref)) {
++    waited = !g_pipelines.contains(ref);
+     g_pipelineReadyCv.wait(guard, [=] { return g_pipelines.contains(ref) || g_pipelineThreadEnd; });
+   } else if (t_requireReadyPipelines && g_hasPipelineThread && !g_pipelines.contains(ref) &&
+              g_pendingPipelines.contains(ref)) {
++    waited = true;
+     move_pending_pipeline_to_front(ref);
+     g_pipelineQueueCv.notify_one();
+     g_pipelineReadyCv.wait(guard, [=] {
+       return g_pipelines.contains(ref) || !g_pendingPipelines.contains(ref) || g_pipelineThreadEnd;
+     });
+   }
++  if (waited) {
++    frame_work::g_shaderWaitNanos.fetch_add(frame_work::nanos_since(waitStart), std::memory_order_relaxed);
++  }
+ 
+   const auto it = g_pipelines.find(ref);
+   if (it == g_pipelines.end() || !it->second.main) {
++    frame_work::g_drawsSkipped.fetch_add(1, std::memory_order_relaxed);
+     return false;
+   }
+   pipeline = it->second;
+@@ -1302,3 +1316,17 @@ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+ }
+ 
+ } // namespace aurora::gfx
++
++void aurora_get_frame_work(AuroraFrameWork* work) {
++  if (work == nullptr) {
++    return;
++  }
++  using namespace aurora::gfx::frame_work;
++  work->shadersBuilt = g_shadersBuilt.load(std::memory_order_relaxed);
++  work->shaderBuildNanos = g_shaderBuildNanos.load(std::memory_order_relaxed);
++  work->shaderWaitNanos = g_shaderWaitNanos.load(std::memory_order_relaxed);
++  work->drawsSkipped = g_drawsSkipped.load(std::memory_order_relaxed);
++  work->texturesLoaded = g_texturesLoaded.load(std::memory_order_relaxed);
++  work->textureBytes = g_textureBytes.load(std::memory_order_relaxed);
++  work->textureNanos = g_textureNanos.load(std::memory_order_relaxed);
++}
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+index cdd3bac..7822936 100644
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -1,4 +1,5 @@
+ #include "resources.hpp"
++#include "frame_work.hpp"
+ #include "recording.hpp"
+ 
+ #include "../internal.hpp"
+@@ -24,6 +25,13 @@ using webgpu::g_queue;
+ namespace {
+ constexpr Module Log{"aurora::gfx"};
+ 
++// One texture converted and handed to the graphics card, for the slow frame notes (aurora_get_frame_work).
++void count_texture_work(uint64_t bytes, std::chrono::steady_clock::time_point start) noexcept {
++  frame_work::g_texturesLoaded.fetch_add(1, std::memory_order_relaxed);
++  frame_work::g_textureBytes.fetch_add(bytes, std::memory_order_relaxed);
++  frame_work::g_textureNanos.fetch_add(frame_work::nanos_since(start), std::memory_order_relaxed);
++}
++
+ wgpu::Extent3D physical_size(wgpu::Extent3D size, TextureFormatInfo info) {
+   const uint32_t width = ((size.width + info.blockWidth - 1) / info.blockWidth) * info.blockWidth;
+   const uint32_t height = ((size.height + info.blockHeight - 1) / info.blockHeight) * info.blockHeight;
+@@ -101,6 +109,7 @@ u16 wgpu_aniso(GXAnisotropy aniso) {
+ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 format, ArrayRef<uint8_t> data,
+                                     bool tlut, const char* label) noexcept {
+   ZoneScoped;
++  const auto workStart = std::chrono::steady_clock::now();
+ 
+   auto handle = new_dynamic_texture_2d(width, height, mips, format, label);
+   auto& ref = *handle;
+@@ -153,6 +162,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+   if (data.size() != UINT32_MAX && offset < data.size()) {
+     Log.warn("new_static_texture_2d[{}]: texture used {} bytes, but given {} bytes", label, offset, data.size());
+   }
++  count_texture_work(offset, workStart);
+   return handle;
+ }
+ 
+@@ -259,6 +269,7 @@ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, co
+ 
+ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+   ZoneScoped;
++  const auto workStart = std::chrono::steady_clock::now();
+ 
+   ConvertedTexture converted;
+   if (ref.gxFormat != InvalidTextureFormat) {
+@@ -302,6 +313,7 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+   if (data.size() != UINT32_MAX && offset < data.size()) {
+     Log.warn("write_texture: texture used {} bytes, but given {} bytes", offset, data.size());
+   }
++  count_texture_work(offset, workStart);
+ }
+ 
+ wgpu::SamplerDescriptor TextureBind::get_descriptor() const noexcept {

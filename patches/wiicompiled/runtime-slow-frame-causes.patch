@@ -1,0 +1,262 @@
+diff --git a/runtime/include/thread_load.h b/runtime/include/thread_load.h
+index 4648d26..65c4f34 100644
+--- a/runtime/include/thread_load.h
++++ b/runtime/include/thread_load.h
+@@ -29,6 +29,10 @@ void AddGameWait(std::chrono::steady_clock::duration wait) noexcept;
+ void AddGameGxWait(std::chrono::steady_clock::duration wait) noexcept;
+ // The GX thread had nothing to do.
+ void AddGxIdle(std::chrono::steady_clock::duration idle) noexcept;
++// Running totals, in nanoseconds, of the time the game thread waited and the GX thread had nothing to
++// do; two readings apart give how busy each one was in between (the slow frame notes, gx_frame_trace).
++uint64_t GameWaitNanos() noexcept;
++uint64_t GxIdleNanos() noexcept;
+ // The game thread presented a frame; every 300 it writes the line ("[perf] ...").
+ void OnFramePresented() noexcept;
+ 
+diff --git a/runtime/src/hle/gx/gx_frame_trace.cpp b/runtime/src/hle/gx/gx_frame_trace.cpp
+index 8a02701..abd40b8 100644
+--- a/runtime/src/hle/gx/gx_frame_trace.cpp
++++ b/runtime/src/hle/gx/gx_frame_trace.cpp
+@@ -1,11 +1,16 @@
+ #include "gx_frame_trace.h"
+ 
+ #include "runtime_log.h"
++#include "thread_load.h"
++
++#include <aurora/aurora.h>
+ 
+ #include <atomic>
+ #include <cstdarg>
+ #include <chrono>
+ #include <cstdio>
++#include <mutex>
++#include <string>
+ 
+ namespace GxFrameTrace {
+ namespace {
+@@ -76,6 +81,137 @@ void Note(const char* format, ...) {
+ 
+ void CountDraw() { g_drawsThisFrame.fetch_add(1, std::memory_order_relaxed); }
+ 
++namespace {
++// Reads of the disc, for the slow frame notes.
++std::atomic<uint64_t> g_discReads{0};
++std::atomic<uint64_t> g_discBytes{0};
++std::atomic<uint64_t> g_discNanos{0};
++std::mutex g_lastDiscFileMutex;
++std::string g_lastDiscFile;
++
++// Everything that is counted all the time, read once per frame; two readings apart tell what a slow
++// frame spent its time on.
++struct WorkTotals {
++    std::chrono::steady_clock::time_point at{};
++    uint64_t gameWait = 0;
++    uint64_t gxIdle = 0;
++    AuroraThreadLoad threads{};
++    AuroraFrameWork aurora{};
++    uint64_t discReads = 0;
++    uint64_t discBytes = 0;
++    uint64_t discNanos = 0;
++};
++
++WorkTotals ReadWorkTotals(std::chrono::steady_clock::time_point at) {
++    WorkTotals totals;
++    totals.at = at;
++    totals.gameWait = ThreadLoad::GameWaitNanos();
++    totals.gxIdle = ThreadLoad::GxIdleNanos();
++    aurora_get_thread_load(&totals.threads);
++    aurora_get_frame_work(&totals.aurora);
++    totals.discReads = g_discReads.load(std::memory_order_relaxed);
++    totals.discBytes = g_discBytes.load(std::memory_order_relaxed);
++    totals.discNanos = g_discNanos.load(std::memory_order_relaxed);
++    return totals;
++}
++
++uint64_t Since(uint64_t now, uint64_t before) { return now >= before ? now - before : 0; }
++
++double Ms(uint64_t nanos) { return static_cast<double>(nanos) / 1e6; }
++
++double Mb(uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); }
++
++// The second line of a slow frame note: how busy each thread was in it and what work it held (shaders,
++// textures, reads of the disc), then the one that took the most time. A shader being built makes the
++// draws that need it wait (or leaves them out, with "Skip draws while shaders compile"); a texture is
++// converted and handed to the graphics card; a read of the disc holds up the game until it is done.
++void ReportSlowFrameWork(const WorkTotals& before, const WorkTotals& now) {
++    const auto wallCount = std::chrono::duration_cast<std::chrono::nanoseconds>(now.at - before.at).count();
++    const uint64_t wall = wallCount > 0 ? static_cast<uint64_t>(wallCount) : 0;
++    const uint64_t gameWait = Since(now.gameWait, before.gameWait);
++    const uint64_t gxAway = Since(now.gxIdle, before.gxIdle) +
++                            Since(now.threads.producerWaitNanos, before.threads.producerWaitNanos);
++    const uint64_t gameBusy = Since(wall, gameWait);
++    const uint64_t gxBusy = Since(wall, gxAway);
++    const uint64_t fifoBusy = Since(now.threads.fifoBusyNanos, before.threads.fifoBusyNanos);
++    const uint64_t renderBusy = Since(now.threads.renderBusyNanos, before.threads.renderBusyNanos);
++
++    const uint64_t shaders = Since(now.aurora.shadersBuilt, before.aurora.shadersBuilt);
++    const uint64_t shaderBuild = Since(now.aurora.shaderBuildNanos, before.aurora.shaderBuildNanos);
++    const uint64_t shaderWait = Since(now.aurora.shaderWaitNanos, before.aurora.shaderWaitNanos);
++    const uint64_t skipped = Since(now.aurora.drawsSkipped, before.aurora.drawsSkipped);
++    const uint64_t textures = Since(now.aurora.texturesLoaded, before.aurora.texturesLoaded);
++    const uint64_t textureBytes = Since(now.aurora.textureBytes, before.aurora.textureBytes);
++    const uint64_t textureTime = Since(now.aurora.textureNanos, before.aurora.textureNanos);
++    const uint64_t reads = Since(now.discReads, before.discReads);
++    const uint64_t readBytes = Since(now.discBytes, before.discBytes);
++    const uint64_t readTime = Since(now.discNanos, before.discNanos);
++
++    char text[768];
++    int used = std::snprintf(text, sizeof(text),
++                             "busy in it: game thread %.0f ms, GX thread %.0f ms, FIFO thread %.0f ms, render "
++                             "thread %.0f ms",
++                             Ms(gameBusy), Ms(gxBusy), Ms(fifoBusy), Ms(renderBusy));
++    const auto add = [&](const char* format, auto... values) {
++        if (used >= 0 && static_cast<size_t>(used) < sizeof(text)) {
++            used += std::snprintf(text + used, sizeof(text) - used, format, values...);
++        }
++    };
++    if (shaders > 0 || shaderWait > 0 || skipped > 0) {
++        add("; %llu shader(s) built (%.0f ms of building), draws waited %.0f ms for theirs, %llu draw(s) left "
++            "out until theirs was ready",
++            static_cast<unsigned long long>(shaders), Ms(shaderBuild), Ms(shaderWait),
++            static_cast<unsigned long long>(skipped));
++    }
++    if (textures > 0) {
++        add("; %llu texture(s) loaded (%.1f MB, %.0f ms)", static_cast<unsigned long long>(textures),
++            Mb(textureBytes), Ms(textureTime));
++    }
++    if (reads > 0) {
++        std::string lastFile;
++        {
++            std::lock_guard lock{g_lastDiscFileMutex};
++            lastFile = g_lastDiscFile;
++        }
++        add("; %llu read(s) of the disc (%.1f MB, %.0f ms, the last %s)", static_cast<unsigned long long>(reads),
++            Mb(readBytes), Ms(readTime), lastFile.c_str());
++    }
++
++    // What took the most time. The work of the game itself is what is left of the game thread's busy
++    // time once its reads of the disc are taken out (they run on the game thread). The render thread is
++    // left out: showing the in-between frames keeps it busy all the time anyway.
++    const char* most = "the game itself (the game thread)";
++    uint64_t mostTime = Since(gameBusy, readTime);
++    const auto consider = [&](const char* what, uint64_t time) {
++        if (time > mostTime) {
++            most = what;
++            mostTime = time;
++        }
++    };
++    consider("waiting for shaders being built", shaderWait);
++    consider("loading textures", textureTime);
++    consider("reading the disc", readTime);
++    if (mostTime * 2 < wall) {
++        add("; none of these took most of it: the game thread waited %.0f ms (for the GX work, the "
++            "rendering or the display)",
++            Ms(gameWait));
++    } else {
++        add("; most of it: %s", most);
++    }
++
++    RT_LOGF(RT_TAG_GX, "[frame-watch]   %s\n", text);
++}
++
++} // namespace
++
++void CountDiscRead(const char* dvdPath, uint64_t bytes, uint64_t nanos) {
++    g_discReads.fetch_add(1, std::memory_order_relaxed);
++    g_discBytes.fetch_add(bytes, std::memory_order_relaxed);
++    g_discNanos.fetch_add(nanos, std::memory_order_relaxed);
++    std::lock_guard lock{g_lastDiscFileMutex};
++    g_lastDiscFile = dvdPath != nullptr ? dvdPath : "";
++}
++
+ namespace {
+ void WatchFrame() {
+     using Clock = std::chrono::steady_clock;
+@@ -87,10 +223,15 @@ void WatchFrame() {
+     static int lowRunStart = 0;
+     static int lowRunMin = 0;
+ 
++    static WorkTotals lastWork = ReadWorkTotals(start);
++
+     const auto now = Clock::now();
+     const double seconds = std::chrono::duration<double>(now - start).count();
+     const double frameMs = std::chrono::duration<double, std::milli>(now - lastFrame).count();
+     lastFrame = now;
++    const WorkTotals work = ReadWorkTotals(now);
++    const WorkTotals workBefore = lastWork;
++    lastWork = work;
+     const int draws = g_drawsThisFrame.exchange(0);
+     ++frames;
+     if (frames <= kWarmUpFrames) {
+@@ -98,11 +239,13 @@ void WatchFrame() {
+         return;
+     }
+ 
+-    // A frame that took far longer than the others (a shader being built, a stall) is reported.
++    // A frame that took far longer than the others (a shader being built, a stall) is reported, with
++    // what it spent its time on.
+     if (frameMs > kSlowFrameMs && reports < kMaxWatchReports) {
+         ++reports;
+         RT_LOGF(RT_TAG_GX, "[frame-watch] frame %d at %.2f s: slow frame, %.0f ms since the one before\n", frames,
+                 seconds, frameMs);
++        ReportSlowFrameWork(workBefore, work);
+     }
+ 
+     // Frames with far fewer draws than usual are reported once, when the run of them ends, with its length.
+diff --git a/runtime/src/hle/gx/gx_frame_trace.h b/runtime/src/hle/gx/gx_frame_trace.h
+index 7c6c528..200317d 100644
+--- a/runtime/src/hle/gx/gx_frame_trace.h
++++ b/runtime/src/hle/gx/gx_frame_trace.h
+@@ -29,5 +29,8 @@ void EndFrame();
+ // One more draw was handed to the renderer in the frame being built. Always counted, even when no
+ // trace is running, so that a frame that comes out with far fewer draws than usual can be reported.
+ void CountDraw();
++// The game read a file of the disc: how many bytes and how long it took, counted for the slow frame
++// notes ("[frame-watch]"), which tell what each slow frame spent its time on.
++void CountDiscRead(const char* dvdPath, uint64_t bytes, uint64_t nanos);
+ 
+ } // namespace GxFrameTrace
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+index bf17680..f698453 100644
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -1,7 +1,9 @@
+ #include "hle_stubs.h"
+ #include "isa/big_endian.h"
+ #include "hle/dvd_contract.h"
++#include "hle/gx/gx_frame_trace.h"
+ #include "hle/runtime_parse_helpers.h"
++#include <chrono>
+ #include "memory.h"
+ 
+ // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
+@@ -117,7 +119,13 @@ static bool ReadDiscFile(const DVDFileEntry& entry, uint64_t offset, uint32_t le
+     if (auto* observer = g_readObserver.load(std::memory_order_relaxed)) {
+         observer(entry.dvdPath);
+     }
+-    return DvdReadContract::ReadExact(entry.hostPath, offset, length, destination, failure);
++    // Timed for the slow frame notes, which tell a frame held up by a read of the disc.
++    const auto start = std::chrono::steady_clock::now();
++    const bool read = DvdReadContract::ReadExact(entry.hostPath, offset, length, destination, failure);
++    const auto nanos =
++        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
++    GxFrameTrace::CountDiscRead(entry.dvdPath.c_str(), length, nanos > 0 ? static_cast<uint64_t>(nanos) : 0);
++    return read;
+ }
+ 
+ // Copy into guest RAM plus the DMA notification the GX caches need. A fully writable 1 MiB page
+diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
+index 3359bfe..f80b3f3 100644
+--- a/runtime/src/thread_load.cpp
++++ b/runtime/src/thread_load.cpp
+@@ -61,6 +61,10 @@ void AddGxIdle(Clock::duration idle) noexcept {
+     g_gxIdleNanos.fetch_add(Nanos(idle), std::memory_order_relaxed);
+ }
+ 
++uint64_t GameWaitNanos() noexcept { return g_gameWaitNanos.load(std::memory_order_relaxed); }
++
++uint64_t GxIdleNanos() noexcept { return g_gxIdleNanos.load(std::memory_order_relaxed); }
++
+ void OnFramePresented() noexcept {
+     static uint32_t s_frames = 0;
+     static Totals s_before{};
