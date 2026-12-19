@@ -2279,7 +2279,7 @@ index 0000000..b82a6b6
 +                const uint64_t start = info->dlpi_addr + phdr.p_vaddr;
 +                if (phdr.p_type == PT_LOAD) {
 +                    module.low = std::min(module.low, start);
-+                    module.high = std::max(module.high, start + phdr.p_memsz);
++                    module.high = std::max<uint64_t>(module.high, start + phdr.p_memsz);
 +                    if ((phdr.p_flags & PF_X) && !(phdr.p_flags & PF_W)) {
 +                        module.code.emplace_back(start, phdr.p_memsz);
 +                    }
