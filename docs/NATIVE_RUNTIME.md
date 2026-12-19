@@ -341,8 +341,10 @@ explícita en lugar de tramos:
   de la elección automática, en todas las plataformas. Cuando la elección
   automática arranca un renderer, lo anota en `renderer_check.txt` (en la
   carpeta de datos del usuario) junto con la GPU y su driver, como «arrancando».
-  Tras 300 cuadros (unos 10 segundos), al cerrar el juego normalmente o al
-  mandar la app al fondo, la nota se borra. Si el juego se cerró antes (un
+  Tras 300 cuadros (unos 10 segundos), al cerrar el juego normalmente, al
+  cerrar la ventana o salir desde F10 (`aurora_note_quit`, que el runtime llama
+  antes de terminar el proceso sin `aurora_shutdown`) o al mandar la app al
+  fondo, la nota se borra. Si el juego se cerró antes (un
   cierre del driver) o Dawn avisa que perdió el dispositivo, el renderer queda
   como «falló», y la siguiente elección automática lo salta y sigue con el
   siguiente (en Android, de Vulkan a OpenGL ES; en Windows, de Direct3D 12 a
@@ -1138,7 +1140,9 @@ instead of stretches:
   renderer choice's safety net, on every platform. When the automatic choice
   starts a renderer, it writes it down in `renderer_check.txt` (in the user
   data folder) with the GPU and its driver, as "starting". After 300 frames
-  (about 10 seconds), on a clean exit or when the app goes to the background,
+  (about 10 seconds), on a clean exit, when the window is closed or F10 > Exit
+  is used (`aurora_note_quit`, which the runtime calls before it ends the
+  process without `aurora_shutdown`) or when the app goes to the background,
   the note is cleared. If the game ended before that (a driver crash) or Dawn
   reports a lost device, the renderer is marked "failed", and the next
   automatic choice passes it over for the next one (on Android, Vulkan to

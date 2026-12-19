@@ -1,8 +1,8 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index c6d5a19..7252d71 100644
+index c6d5a19..7f28ee6 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -224,6 +224,13 @@ SDL_Window* aurora_get_window();
+@@ -224,6 +224,16 @@ SDL_Window* aurora_get_window();
  AuroraWindowSize aurora_get_window_size();
  
  AuroraBackend aurora_get_backend();
@@ -13,14 +13,17 @@ index c6d5a19..7252d71 100644
 +// lets the next start try again.
 +bool aurora_renderer_note_can_retry();
 +void aurora_forget_renderer_failures();
++// The player is quitting (the window closed, F10 > Exit): the renderer did not stop the game, even if
++// the process then ends without aurora_shutdown.
++void aurora_note_quit();
  const AuroraBackend* aurora_get_available_backends(size_t* count);
  float aurora_get_timescale();
  
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 0dd1996..6ea4d4c 100644
+index c83497e..1684c2d 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -212,6 +212,11 @@ constexpr std::array<AuroraBackend, 0> PreferredBackendOrder{};
+@@ -211,6 +211,11 @@ constexpr std::array<AuroraBackend, 0> PreferredBackendOrder{};
  
  bool g_initialFrame = false;
  
@@ -32,7 +35,7 @@ index 0dd1996..6ea4d4c 100644
  constexpr const char* backend_name(AuroraBackend backend) noexcept {
    switch (backend) {
    case BACKEND_AUTO:
-@@ -318,24 +323,50 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -317,24 +322,50 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
    }
  
    if (!windowCreated) {
@@ -97,7 +100,7 @@ index 0dd1996..6ea4d4c 100644
        }
  
        if (!window::create_window(selectedBackend)) {
-@@ -345,12 +376,28 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+@@ -344,12 +375,28 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
  
        if (webgpu::initialize(selectedBackend, config.allowCpuAdapter, true)) {
          windowCreated = true;
@@ -126,7 +129,7 @@ index 0dd1996..6ea4d4c 100644
    }
  
    if (!windowCreated) {
-@@ -428,6 +475,8 @@ void shutdown() noexcept {
+@@ -427,6 +474,8 @@ void shutdown() noexcept {
    video::shutdown();
    audio::shutdown();
  #ifdef AURORA_ENABLE_GX
@@ -135,7 +138,7 @@ index 0dd1996..6ea4d4c 100644
    gx::fifo::shutdown();
    gfx::render_worker::synchronize();
  #ifdef AURORA_ENABLE_RMLUI
-@@ -508,6 +557,7 @@ bool begin_frame() noexcept { return begin_frame_window() && begin_frame_gx(); }
+@@ -506,6 +555,7 @@ bool begin_frame() noexcept { return begin_frame_window() && begin_frame_gx(); }
  void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
    ZoneScoped;
  #ifdef AURORA_ENABLE_GX
@@ -143,7 +146,7 @@ index 0dd1996..6ea4d4c 100644
    gx::flush_texture_destructions();
    gx::fifo::drain();
    gx::fifo::end_frame();
-@@ -877,6 +927,16 @@ AuroraWindowSize aurora_get_window_size() {
+@@ -870,6 +920,22 @@ AuroraWindowSize aurora_get_window_size() {
  
  AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
  
@@ -157,11 +160,17 @@ index 0dd1996..6ea4d4c 100644
 +#endif
 +}
 +
++void aurora_note_quit() {
++#ifdef AURORA_ENABLE_GX
++  aurora::webgpu::renderer_start_survived();
++#endif
++}
++
  const AuroraBackend* aurora_get_available_backends(size_t* count) {
    if (count != nullptr) {
      *count = aurora::PreferredBackendOrder.size();
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 9fe8212..d11e2ac 100644
+index 42f074c..660b70b 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -5,6 +5,9 @@
@@ -174,7 +183,7 @@ index 9fe8212..d11e2ac 100644
  #include <span>
  #include <string>
  #include <string_view>
-@@ -874,6 +877,127 @@ static bool create_surface() {
+@@ -824,6 +827,127 @@ static bool create_surface() {
  }
  
  bool g_skippedVulkan = false;
@@ -302,7 +311,7 @@ index 9fe8212..d11e2ac 100644
  
  #ifdef ANDROID
  namespace {
-@@ -918,6 +1042,7 @@ bool is_powervr(const wgpu::AdapterInfo& info) {
+@@ -868,6 +992,7 @@ bool is_powervr(const wgpu::AdapterInfo& info) {
  #endif
  
  bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
@@ -310,7 +319,7 @@ index 9fe8212..d11e2ac 100644
    if (!g_instance) {
      Log.info("Creating WebGPU instance");
      const std::array requiredInstanceFeatures{
-@@ -1045,12 +1170,32 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+@@ -995,12 +1120,32 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
      if (problem != nullptr) {
        Log.warn("{} under Vulkan {}; the automatic choice tries OpenGL ES", adapterName, problem);
        g_skippedVulkan = true;
@@ -343,7 +352,7 @@ index 9fe8212..d11e2ac 100644
    auto description = g_adapterInfo.description;
    if (description.IsUndefined()) {
      description = wgpu::StringView("Unknown");
-@@ -1229,6 +1374,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+@@ -1179,6 +1324,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
          wgpu::CallbackMode::AllowSpontaneous,
          [](const wgpu::Device& device, wgpu::DeviceLostReason reason, wgpu::StringView message) {
            if (g_initialized) {
@@ -358,7 +367,7 @@ index 9fe8212..d11e2ac 100644
            } else {
              Log.warn("Device lost: {}", message);
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index 9487758..b0f3694 100644
+index b542575..8a1e6e2 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
 @@ -7,6 +7,7 @@
@@ -369,7 +378,7 @@ index 9487758..b0f3694 100644
  
  struct SDL_Window;
  
-@@ -76,6 +77,28 @@ extern bool g_dualSourceBlendingSupported;
+@@ -74,6 +75,28 @@ extern bool g_dualSourceBlendingSupported;
  // or a PowerVR on Android (g_skippedVulkan says it did).
  bool initialize(AuroraBackend backend, bool allowCpu, bool automatic = false);
  extern bool g_skippedVulkan;
@@ -399,10 +408,10 @@ index 9487758..b0f3694 100644
  void release_surface() noexcept;
  bool refresh_surface(bool recreate = true);
 diff --git a/lib/window.cpp b/lib/window.cpp
-index a5d14f9..857956b 100644
+index 643a02b..5b29016 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
-@@ -334,6 +334,10 @@ bool SDLCALL lifecycle_event_watch(void*, SDL_Event* event) {
+@@ -333,6 +333,10 @@ bool SDLCALL lifecycle_event_watch(void*, SDL_Event* event) {
      case SDL_EVENT_WINDOW_MINIMIZED:
        time::internal::set_pause_reason(time::internal::PauseReason::Background, true);
        g_backgrounded.store(true, std::memory_order_relaxed);
