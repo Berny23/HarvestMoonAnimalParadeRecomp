@@ -269,6 +269,16 @@ Panel* app (Microsoft Store) or your laptop maker's support app.
 them, only give Vulkan a reduced mode. Switch to Direct3D 12 (*Automatic* in
 *F10 > Graphics > Graphics API*) and restart.
 
+**On Android the world is black, or the picture flashes and loses textures.** Some phone GPUs
+draw the game wrong with Vulkan. *Automatic* already uses OpenGL ES on the ones known to (Adreno
+7xx, PowerVR). On another phone, choose OpenGL ES in the app's settings or in *F10 > Graphics >
+Graphics API* (≡ or Android's Back opens F10) and restart the game.
+
+**The game closed by itself while starting.** If the renderer that *Automatic* picked made the
+game close (a graphics driver crash) or lost the GPU, the next start uses the next renderer by
+itself (on Android OpenGL ES, on Windows Vulkan). *F10 > Graphics* says so, and *Try it again*
+goes back to the first one. A new graphics driver also tries it again.
+
 **The picture looks blurry or low-resolution.** The game starts at the Wii's 480p, as the
 original. Raise *Resolution* in the launcher's Options (or *F10 > Graphics*): 1440p or 4K for a
 big screen, or *The window's* to match the window.

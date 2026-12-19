@@ -1,0 +1,415 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index c6d5a19..7252d71 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -224,6 +224,13 @@ SDL_Window* aurora_get_window();
+ AuroraWindowSize aurora_get_window_size();
+ 
+ AuroraBackend aurora_get_backend();
++// Why the automatic renderer choice is not on its first renderer (empty when it is): a GPU whose
++// driver draws it wrong, or a renderer that stopped the game on this GPU before.
++const char* aurora_get_renderer_note();
++// The note is about a renderer that stopped the game before, which aurora_forget_renderer_failures
++// lets the next start try again.
++bool aurora_renderer_note_can_retry();
++void aurora_forget_renderer_failures();
+ const AuroraBackend* aurora_get_available_backends(size_t* count);
+ float aurora_get_timescale();
+ 
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 0dd1996..6ea4d4c 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -212,6 +212,11 @@ constexpr std::array<AuroraBackend, 0> PreferredBackendOrder{};
+ 
+ bool g_initialFrame = false;
+ 
++// Why the automatic choice is not on its first renderer, for F10 (aurora_get_renderer_note).
++std::string g_rendererNote;
++// The renderer was passed over because it stopped the game before, which "Try it again" undoes.
++bool g_rendererNoteCanRetry = false;
++
+ constexpr const char* backend_name(AuroraBackend backend) noexcept {
+   switch (backend) {
+   case BACKEND_AUTO:
+@@ -318,24 +323,50 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+   }
+ 
+   if (!windowCreated) {
++    // The renderers that stopped the game before on this GPU (gpu.hpp, "The renderer check").
++    if (g_config.userPath != nullptr) {
++      webgpu::load_renderer_check(io::fs_path_from_string(g_config.userPath) / "renderer_check.txt");
++    }
++    // The first renderer the automatic choice passed over, and why.
++    AuroraBackend skippedBackend = BACKEND_AUTO;
++    webgpu::SkipReason skipReason = webgpu::SkipReason::None;
++    bool retriedSkippedBackend = false;
++    const auto retrySkippedBackend = [&] {
++      // It was passed over and nothing after it started: with its faults it is still better than
++      // no picture at all.
++      retriedSkippedBackend = true;
++      Log.warn("No other renderer started; going back to {}", backend_name(skippedBackend));
++      if (window::create_window(skippedBackend)) {
++        if (webgpu::initialize(skippedBackend, config.allowCpuAdapter)) {
++          selectedBackend = skippedBackend;
++          windowCreated = true;
++          if (skipReason == webgpu::SkipReason::Remembered) {
++            g_rendererNote = fmt::format(
++                "Every renderer stopped the game on this GPU before, so Automatic is back on {}.",
++                backend_name(skippedBackend));
++            g_rendererNoteCanRetry = true;
++          } else {
++            g_rendererNote = fmt::format("{} draws this game wrong on this GPU, but no other renderer started.",
++                                         backend_name(skippedBackend));
++          }
++          return;
++        }
++        rememberGraphicsError();
++        window::destroy_window();
++      } else {
++        rememberGraphicsError();
++      }
++    };
++
+     for (const auto backendType : PreferredBackendOrder) {
+       selectedBackend = backendType;
+ 
+-      // Vulkan was skipped on an Adreno 7xx or a PowerVR (gpu.cpp) and nothing after it started:
+-      // Vulkan, with its faults, is still better than no picture at all.
+-      if (selectedBackend == BACKEND_NULL && webgpu::g_skippedVulkan) {
+-        Log.warn("OpenGL ES did not start; going back to Vulkan");
+-        if (window::create_window(BACKEND_VULKAN)) {
+-          if (webgpu::initialize(BACKEND_VULKAN, config.allowCpuAdapter)) {
+-            selectedBackend = BACKEND_VULKAN;
+-            windowCreated = true;
+-            break;
+-          }
+-          rememberGraphicsError();
+-          window::destroy_window();
+-        } else {
+-          rememberGraphicsError();
++      if (selectedBackend == BACKEND_NULL && skippedBackend != BACKEND_AUTO) {
++        retrySkippedBackend();
++        if (windowCreated) {
++          break;
+         }
++        selectedBackend = BACKEND_NULL;
+       }
+ 
+       if (!window::create_window(selectedBackend)) {
+@@ -345,12 +376,28 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+ 
+       if (webgpu::initialize(selectedBackend, config.allowCpuAdapter, true)) {
+         windowCreated = true;
++        webgpu::watch_renderer_start();
++        if (skipReason == webgpu::SkipReason::KnownGpu) {
++          g_rendererNote = fmt::format("{} draws this game wrong on this GPU, so Automatic uses {}.",
++                                       backend_name(skippedBackend), backend_name(selectedBackend));
++        } else if (skipReason == webgpu::SkipReason::Remembered) {
++          g_rendererNote = fmt::format("{} stopped the game on this GPU before, so Automatic uses {}.",
++                                       backend_name(skippedBackend), backend_name(selectedBackend));
++          g_rendererNoteCanRetry = true;
++        }
+         break;
+       } else {
++        if (webgpu::g_lastSkipReason != webgpu::SkipReason::None && skippedBackend == BACKEND_AUTO) {
++          skippedBackend = selectedBackend;
++          skipReason = webgpu::g_lastSkipReason;
++        }
+         rememberGraphicsError();
+         window::destroy_window();
+       }
+     }
++    if (!windowCreated && skippedBackend != BACKEND_AUTO && !retriedSkippedBackend) {
++      retrySkippedBackend();
++    }
+   }
+ 
+   if (!windowCreated) {
+@@ -428,6 +475,8 @@ void shutdown() noexcept {
+   video::shutdown();
+   audio::shutdown();
+ #ifdef AURORA_ENABLE_GX
++  // A clean exit: the renderer did not stop the game.
++  webgpu::renderer_start_survived();
+   gx::fifo::shutdown();
+   gfx::render_worker::synchronize();
+ #ifdef AURORA_ENABLE_RMLUI
+@@ -508,6 +557,7 @@ bool begin_frame() noexcept { return begin_frame_window() && begin_frame_gx(); }
+ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+   ZoneScoped;
+ #ifdef AURORA_ENABLE_GX
++  webgpu::renderer_frame_drawn();
+   gx::flush_texture_destructions();
+   gx::fifo::drain();
+   gx::fifo::end_frame();
+@@ -877,6 +927,16 @@ AuroraWindowSize aurora_get_window_size() {
+ 
+ AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
+ 
++const char* aurora_get_renderer_note() { return aurora::g_rendererNote.c_str(); }
++
++bool aurora_renderer_note_can_retry() { return aurora::g_rendererNoteCanRetry; }
++
++void aurora_forget_renderer_failures() {
++#ifdef AURORA_ENABLE_GX
++  aurora::webgpu::forget_renderer_failures();
++#endif
++}
++
+ const AuroraBackend* aurora_get_available_backends(size_t* count) {
+   if (count != nullptr) {
+     *count = aurora::PreferredBackendOrder.size();
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 9fe8212..d11e2ac 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -5,6 +5,9 @@
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <mutex>
+ #include <span>
+ #include <string>
+ #include <string_view>
+@@ -874,6 +877,127 @@ static bool create_surface() {
+ }
+ 
+ bool g_skippedVulkan = false;
++SkipReason g_lastSkipReason = SkipReason::None;
++
++namespace {
++// About 10 seconds at the game's 30 frames per second: a driver that cannot draw the game stops it
++// well before that.
++constexpr uint32_t FramesToTrustRenderer = 300;
++
++std::mutex g_rendererCheckMutex;
++std::filesystem::path g_rendererCheckFile;
++// "<backend>|<GPU>|<driver>" of each renderer that stopped the game.
++std::vector<std::string> g_failedRenderers;
++// The renderer the automatic choice started; empty when the choice was by name.
++std::string g_automaticRenderer;
++// While its first frames are watched, renderer_check.txt names it as starting.
++std::atomic_bool g_watchingStart = false;
++uint32_t g_framesWatched = 0;
++
++std::string string_from(const wgpu::StringView& view) {
++  return view.IsUndefined() ? std::string{} : std::string{view.data, view.length};
++}
++
++// One line: some drivers describe themselves over several lines (Qualcomm's Vulkan driver gives its
++// build, date and branch on lines of their own).
++std::string renderer_key(wgpu::BackendType backend, const wgpu::AdapterInfo& info) {
++  std::string key = std::string{magic_enum::enum_name(backend)} + "|" + string_from(info.device) + "|" +
++                    string_from(info.description);
++  std::replace_if(key.begin(), key.end(), [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
++  return key;
++}
++
++// One line per renderer: "failed\t<key>", and "starting\t<key>" for the one being watched.
++// The caller holds g_rendererCheckMutex.
++void write_renderer_check() {
++  if (g_rendererCheckFile.empty()) {
++    return;
++  }
++  std::error_code error;
++  if (g_failedRenderers.empty() && !g_watchingStart) {
++    std::filesystem::remove(g_rendererCheckFile, error);
++    return;
++  }
++  std::ofstream out(g_rendererCheckFile, std::ios::trunc);
++  for (const std::string& key : g_failedRenderers) {
++    out << "failed\t" << key << '\n';
++  }
++  if (g_watchingStart) {
++    out << "starting\t" << g_automaticRenderer << '\n';
++  }
++  out.flush();
++}
++
++void remember_failed_renderer(const std::string& key) {
++  if (key.empty() ||
++      std::find(g_failedRenderers.begin(), g_failedRenderers.end(), key) != g_failedRenderers.end()) {
++    return;
++  }
++  g_failedRenderers.push_back(key);
++}
++} // namespace
++
++void load_renderer_check(const std::filesystem::path& file) {
++  std::lock_guard lock(g_rendererCheckMutex);
++  g_rendererCheckFile = file;
++  g_failedRenderers.clear();
++  std::ifstream in(file);
++  std::string line;
++  bool startDidNotEnd = false;
++  while (std::getline(in, line)) {
++    const size_t tab = line.find('\t');
++    if (tab == std::string::npos) {
++      continue;
++    }
++    const std::string_view state{line.data(), tab};
++    const std::string key = line.substr(tab + 1);
++    if (state == "starting") {
++      // The game ended while this renderer drew its first frames, without a clean exit.
++      Log.warn("The last start with {} stopped before the game had drawn for a while; the automatic "
++               "choice passes it over",
++               key);
++      startDidNotEnd = true;
++    }
++    remember_failed_renderer(key);
++  }
++  if (startDidNotEnd) {
++    write_renderer_check();
++  }
++}
++
++void watch_renderer_start() {
++  std::lock_guard lock(g_rendererCheckMutex);
++  g_automaticRenderer = renderer_key(g_adapterInfo.backendType, g_adapterInfo);
++  g_framesWatched = 0;
++  g_watchingStart = true;
++  write_renderer_check();
++}
++
++void renderer_frame_drawn() {
++  if (!g_watchingStart.load(std::memory_order_relaxed)) {
++    return;
++  }
++  std::lock_guard lock(g_rendererCheckMutex);
++  if (++g_framesWatched >= FramesToTrustRenderer) {
++    g_watchingStart = false;
++    write_renderer_check();
++  }
++}
++
++void renderer_start_survived() {
++  if (!g_watchingStart.load(std::memory_order_relaxed)) {
++    return;
++  }
++  std::lock_guard lock(g_rendererCheckMutex);
++  g_watchingStart = false;
++  write_renderer_check();
++}
++
++void forget_renderer_failures() {
++  std::lock_guard lock(g_rendererCheckMutex);
++  g_failedRenderers.clear();
++  write_renderer_check();
++}
+ 
+ #ifdef ANDROID
+ namespace {
+@@ -918,6 +1042,7 @@ bool is_powervr(const wgpu::AdapterInfo& info) {
+ #endif
+ 
+ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
++  g_lastSkipReason = SkipReason::None;
+   if (!g_instance) {
+     Log.info("Creating WebGPU instance");
+     const std::array requiredInstanceFeatures{
+@@ -1045,12 +1170,32 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     if (problem != nullptr) {
+       Log.warn("{} under Vulkan {}; the automatic choice tries OpenGL ES", adapterName, problem);
+       g_skippedVulkan = true;
++      g_lastSkipReason = SkipReason::KnownGpu;
+       g_adapterInfo = {};
+       g_adapter = {};
+       return false;
+     }
+   }
+ #endif
++  if (automatic) {
++    // This renderer stopped the game on this GPU and driver before (renderer_check.txt).
++    const std::string key = renderer_key(g_adapterInfo.backendType, g_adapterInfo);
++    bool failedBefore = false;
++    {
++      std::lock_guard lock(g_rendererCheckMutex);
++      failedBefore =
++          std::find(g_failedRenderers.begin(), g_failedRenderers.end(), key) != g_failedRenderers.end();
++    }
++    if (failedBefore) {
++      Log.warn("{} under {} stopped the game before with this driver; the automatic choice tries the next "
++               "renderer",
++               adapterName, magic_enum::enum_name(g_adapterInfo.backendType));
++      g_lastSkipReason = SkipReason::Remembered;
++      g_adapterInfo = {};
++      g_adapter = {};
++      return false;
++    }
++  }
+   auto description = g_adapterInfo.description;
+   if (description.IsUndefined()) {
+     description = wgpu::StringView("Unknown");
+@@ -1229,6 +1374,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+         wgpu::CallbackMode::AllowSpontaneous,
+         [](const wgpu::Device& device, wgpu::DeviceLostReason reason, wgpu::StringView message) {
+           if (g_initialized) {
++            if (reason != wgpu::DeviceLostReason::Destroyed) {
++              // The driver gave up: the next automatic choice passes this renderer over.
++              std::lock_guard lock(g_rendererCheckMutex);
++              remember_failed_renderer(g_automaticRenderer);
++              g_watchingStart = false;
++              write_renderer_check();
++            }
+             FATAL("Device lost: {}", message);
+           } else {
+             Log.warn("Device lost: {}", message);
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 9487758..b0f3694 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -7,6 +7,7 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <filesystem>
+ 
+ struct SDL_Window;
+ 
+@@ -76,6 +77,28 @@ extern bool g_dualSourceBlendingSupported;
+ // or a PowerVR on Android (g_skippedVulkan says it did).
+ bool initialize(AuroraBackend backend, bool allowCpu, bool automatic = false);
+ extern bool g_skippedVulkan;
++
++// Why the last initialize() of the automatic choice passed over its backend, if it did.
++enum class SkipReason {
++  None,
++  KnownGpu,   // a GPU whose driver draws this backend wrong (the Adreno 7xx and PowerVR above)
++  Remembered, // this backend stopped the game on this GPU and driver before (renderer_check.txt)
++};
++extern SkipReason g_lastSkipReason;
++
++// The renderer check: a renderer the automatic choice started that then stopped the game (a lost
++// device, or a game that ended before it had drawn for a while, as a driver crash does) is written
++// down with the GPU and its driver, and the next automatic choice goes on to the next renderer. A
++// new driver tries it again. The file is renderer_check.txt in the user folder.
++void load_renderer_check(const std::filesystem::path& file);
++// The automatic choice started the renderer now in use: watch its first frames.
++void watch_renderer_start();
++// A frame was drawn; after enough of them the renderer is trusted.
++void renderer_frame_drawn();
++// The game ended cleanly or went to the background while its first frames were watched.
++void renderer_start_survived();
++// Forget every renderer written down (F10's "Try it again").
++void forget_renderer_failures();
+ void shutdown();
+ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
+diff --git a/lib/window.cpp b/lib/window.cpp
+index a5d14f9..857956b 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -334,6 +334,10 @@ bool SDLCALL lifecycle_event_watch(void*, SDL_Event* event) {
+     case SDL_EVENT_WINDOW_MINIMIZED:
+       time::internal::set_pause_reason(time::internal::PauseReason::Background, true);
+       g_backgrounded.store(true, std::memory_order_relaxed);
++#ifdef AURORA_ENABLE_GX
++      // The system may close an app in the background: that is not the renderer stopping the game.
++      webgpu::renderer_start_survived();
++#endif
+       break;
+     case SDL_EVENT_WINDOW_RESTORED:
+       g_backgrounded.store(false, std::memory_order_relaxed);

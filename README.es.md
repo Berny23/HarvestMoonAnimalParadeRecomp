@@ -273,6 +273,16 @@ Es un driver de gráficos Adreno viejo con Direct3D 12. Actualiza el driver con 
 ellas Adreno, solo le dan a Vulkan un modo reducido. Cambia a Direct3D 12 (*Automatic* en
 *F10 > Graphics > Graphics API*) y reinicia.
 
+**En Android el mundo sale negro, o la imagen parpadea y pierde texturas.** Algunas GPU de
+celular dibujan mal el juego con Vulkan. *Automatic* ya usa OpenGL ES en las conocidas (Adreno
+7xx, PowerVR). En otro celular, elige OpenGL ES en los ajustes de la app o en *F10 > Graphics >
+Graphics API* (≡ o el botón Atrás de Android abren F10) y reinicia el juego.
+
+**El juego se cerró solo al arrancar.** Si el renderer que eligió *Automatic* cerró el juego (un
+fallo del driver de gráficos) o perdió la GPU, el siguiente arranque usa solo el siguiente
+renderer (en Android OpenGL ES, en Windows Vulkan). *F10 > Graphics* lo dice, y *Try it again*
+vuelve al primero. Un driver de gráficos nuevo también lo vuelve a probar.
+
 **La imagen se ve borrosa o de baja resolución.** El juego empieza a los 480p de la Wii, como el
 original. Sube la *Resolución* en Opciones del launcher (o en *F10 > Graphics*): 1440p o 4K para una
 pantalla grande, o *La de la ventana* para que coincida con la ventana.

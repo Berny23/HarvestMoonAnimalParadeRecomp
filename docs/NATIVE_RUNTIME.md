@@ -332,6 +332,25 @@ explícita en lugar de tramos:
   OpenGL ES, con el que los jugadores de Dusklight con esas mismas tarjetas sí
   ven el mundo. Si OpenGL ES no arranca, vuelve a Vulkan: el mundo negro es
   mejor que ninguna imagen. Elegir Vulkan por nombre sigue dando Vulkan.
+  Hace lo mismo con las PowerVR (por el id de Imagination, 0x1010, o
+  «PowerVR» en el nombre): en un Moto G54 (Dimensity 7020, PowerVR
+  BXM-8-256) Vulkan perdía casi todas las texturas, la imagen parpadeaba y
+  luego quedaba negra, y el mismo teléfono corre bien el juego en Dolphin.
+- `patches/wiicompiled/aurora-renderer-check.patch` y
+  `patches/wiicompiled/runtime-renderer-check.patch` son la red de seguridad
+  de la elección automática, en todas las plataformas. Cuando la elección
+  automática arranca un renderer, lo anota en `renderer_check.txt` (en la
+  carpeta de datos del usuario) junto con la GPU y su driver, como «arrancando».
+  Tras 300 cuadros (unos 10 segundos), al cerrar el juego normalmente o al
+  mandar la app al fondo, la nota se borra. Si el juego se cerró antes (un
+  cierre del driver) o Dawn avisa que perdió el dispositivo, el renderer queda
+  como «falló», y la siguiente elección automática lo salta y sigue con el
+  siguiente (en Android, de Vulkan a OpenGL ES; en Windows, de Direct3D 12 a
+  Vulkan). Un driver nuevo lo vuelve a probar. Si ningún otro arranca, vuelve
+  al que saltó. F10 > Graphics dice por qué Automática no usa su primer
+  renderer, y «Try it again» borra lo anotado. No detecta un renderer que
+  dibuja mal sin fallar (el mundo negro de Adreno, el parpadeo de PowerVR): para
+  esos sigue la lista de GPUs de arriba.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1076,7 +1095,26 @@ instead of stretches:
   its driver gives, "Adreno (TM) 730") and go on to OpenGL ES, with which
   Dusklight's players on the same GPUs do see the world. If OpenGL ES does not
   start, it goes back to Vulkan: a black world is better than no picture.
-  Choosing Vulkan by name still gets Vulkan.
+  Choosing Vulkan by name still gets Vulkan. It does the same on PowerVR
+  GPUs (from Imagination's vendor id, 0x1010, or "PowerVR" in the name): on
+  a Moto G54 (Dimensity 7020, PowerVR BXM-8-256) Vulkan lost most textures,
+  the picture flashed and then went black, and the same phone runs the game
+  fine in Dolphin.
+- `patches/wiicompiled/aurora-renderer-check.patch` and
+  `patches/wiicompiled/runtime-renderer-check.patch` are the automatic
+  renderer choice's safety net, on every platform. When the automatic choice
+  starts a renderer, it writes it down in `renderer_check.txt` (in the user
+  data folder) with the GPU and its driver, as "starting". After 300 frames
+  (about 10 seconds), on a clean exit or when the app goes to the background,
+  the note is cleared. If the game ended before that (a driver crash) or Dawn
+  reports a lost device, the renderer is marked "failed", and the next
+  automatic choice passes it over for the next one (on Android, Vulkan to
+  OpenGL ES; on Windows, Direct3D 12 to Vulkan). A new driver tries it again.
+  If no other renderer starts, it goes back to the one it passed over.
+  F10 > Graphics says why Automatic is not on its first renderer, and "Try it
+  again" clears what was written down. It cannot see a renderer that draws
+  wrong without failing (Adreno's black world, PowerVR's flashing): those still
+  need the GPU list above.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

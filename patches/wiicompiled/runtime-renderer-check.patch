@@ -1,0 +1,28 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 6023da3..4a3953f 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1351,6 +1351,23 @@ void DrawGraphicsApiChoice() {
+     if (selected != atLaunch) {
+         ImGui::TextDisabled("Saved. Restart the game to apply it.");
+     }
++
++    // Why Automatic is not on its first renderer: a GPU whose driver draws it wrong, or a renderer
++    // that stopped the game on this GPU before (aurora's renderer_check.txt), which can be tried again.
++    static bool retryAsked = false;
++    const char* note = aurora_get_renderer_note();
++    if (kChoices[static_cast<size_t>(atLaunch)].configName == std::string_view{"auto"} && note != nullptr &&
++        note[0] != '\0') {
++        ImGui::TextWrapped("%s", note);
++        if (aurora_renderer_note_can_retry()) {
++            if (retryAsked) {
++                ImGui::TextDisabled("It will be tried again the next time the game starts.");
++            } else if (ImGui::Button("Try it again")) {
++                aurora_forget_renderer_failures();
++                retryAsked = true;
++            }
++        }
++    }
+ }
+ 
+ // Multisample anti-aliasing ([video] msaa). Aurora sizes its frame buffers and pipelines for the
