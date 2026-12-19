@@ -1,0 +1,105 @@
+diff --git a/runtime/include/hud_at_edges.h b/runtime/include/hud_at_edges.h
+index 1e31843..f73dd7e 100644
+--- a/runtime/include/hud_at_edges.h
++++ b/runtime/include/hud_at_edges.h
+@@ -11,6 +11,12 @@ namespace HudAtEdges {
+ // is the 3x4 matrix the game loads, `scaleX` and `offsetX` the x of the flat projection in use.
+ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX);
+ 
++// While the 2D pass draws a model list (0x80064520, r3 the list): the list of the field's corner
++// models (+0x30 of the table at 0x8060C790: the face of the person being tracked, in the compass)
++// moves with the compass.
++void BeginModelList(uint32_t list);
++void EndModelList();
++
+ // At the copy to the display: the frame is drawn, and no layout of the field is being drawn.
+ void EndFrame();
+ 
+diff --git a/runtime/src/hle/animal_parade_loading.cpp b/runtime/src/hle/animal_parade_loading.cpp
+index 7309500..106f463 100644
+--- a/runtime/src/hle/animal_parade_loading.cpp
++++ b/runtime/src/hle/animal_parade_loading.cpp
+@@ -27,6 +27,7 @@
+ #include "guest_abi/guest_region.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
++#include "hud_at_edges.h"
+ #include "memory.h"
+ #include "runtime_log.h"
+ 
+@@ -81,7 +82,9 @@ extern "C" void AnimalParadeDrawLayer(CpuContext* ctx) {
+         return;
+     }
+     const uint32_t before = VI_HLE_WorldProjections();
++    HudAtEdges::BeginModelList(layer);
+     GuestFunctions::BaseTranslation(0x80064520u)(ctx);
++    HudAtEdges::EndModelList();
+     if (hasList) {
+         g_worldLayers[layer] = VI_HLE_WorldProjections() != before;
+     }
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index 9e6721e..8ee5f9d 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -28,6 +28,11 @@
+ // returning to 0x80174D1C) stays. The button prompts of the field (no_button_prompts.cpp) are drawn
+ // by other code with their x in r3, and move to the right.
+ //
++// The face of the person being tracked (from the Friends page) is not a pane of those layouts: it
++// is a model the 2D pass draws inside the compass, from the frame's model list +0x30 of the table at
++// 0x8060C790 (0x80064520 draws a list). While that list is drawn, every model it places
++// (GXLoadPosMtxImm) moves the same way, so the face stays in the compass.
++//
+ // NW4R panes (lyt::Pane): +0x00 its vtable, +0x04 its place in its parent's list of children (a
+ // ut::LinkList node: next, previous), +0x10 its own list of children (a count, then the list's end
+ // node at +0x14), +0xBC its name (17 bytes). lyt::Layout: +0x00 its vtable, +0x10 its root pane.
+@@ -65,8 +70,15 @@ constexpr uint32_t kPaneChildrenEnd = 0x14;
+ constexpr uint32_t kPaneName = 0xBC;
+ constexpr char kFieldPrefix[] = "FLD_000";
+ 
++// The table of the frame's model lists, and the field's corner models' list in it (the face of
++// the person being tracked, drawn inside the compass).
++constexpr uint32_t kModelLists = 0x8060C790u;
++constexpr uint32_t kFieldModelList = 0x30;
++
+ // Whether the layout being drawn is one of the field's corners. Set and read on the game's thread.
+ bool g_fieldLayout = false;
++// Whether the 2D pass is drawing the field's corner models.
++bool g_fieldModels = false;
+ 
+ // How many times wider than 4:3 the picture is (1 when the wide picture is off).
+ float WideFactor() {
+@@ -126,11 +138,12 @@ bool IsFieldLayout(uint32_t layout) {
+ } // namespace
+ 
+ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+-    if (!g_fieldLayout || scaleX == 0.0f) {
++    if ((!g_fieldLayout && !g_fieldModels) || scaleX == 0.0f) {
+         return;
+     }
++    // A layout's pane is placed by Pane::LoadMtx; a corner model by the model's own drawing.
+     const CpuContext* cpu = TryGetCpuContext();
+-    if (cpu == nullptr || cpu->lr != kFromPaneLoadMtx) {
++    if (!g_fieldModels && (cpu == nullptr || cpu->lr != kFromPaneLoadMtx)) {
+         return;
+     }
+     const float factor = WideFactor();
+@@ -148,7 +161,18 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+     mtx[3] += x < 0.0f ? -shift : shift;
+ }
+ 
++void BeginModelList(uint32_t list) {
++    uint32_t fieldList = 0;
++    g_fieldModels = list != 0 && WideFactor() > 1.001f && Read32(kModelLists + kFieldModelList, fieldList) &&
++                    fieldList == list;
++}
++
++void EndModelList() {
++    g_fieldModels = false;
++}
++
+ void EndFrame() {
++    g_fieldModels = false;
+     g_fieldLayout = false;
+ }
+ 

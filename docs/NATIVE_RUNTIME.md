@@ -376,6 +376,14 @@ explícita en lugar de tramos:
   nada mientras trabaja un estado (`SaveStates::Busy()`). Pasaba de vez en
   cuando, sobre todo al cargar varias veces seguidas; en una prueba de 32
   cargas ya no salió.
+- `patches/wiicompiled/runtime-hud-compass-face.patch` deja la cara de la
+  persona que sigues (desde la página Amigos) dentro de la brújula con la
+  imagen ancha. La brújula se va a la esquina con las demás piezas del campo
+  (`runtime-hud-at-edges.patch`), pero la cara no es un panel de esos layouts:
+  es un modelo que la pasada 2D dibuja desde su lista `+0x30` de la tabla en
+  0x8060C790, y se quedaba donde estaba la brújula en 4:3. Ahora, mientras
+  0x80064520 dibuja esa lista, cada modelo que coloca se mueve igual
+  (`HudAtEdges::BeginModelList`, `hud_at_edges.cpp`).
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1163,6 +1171,14 @@ instead of stretches:
   service nothing while a state is at work (`SaveStates::Busy()`). It happened
   now and then, mostly when loading several times in a row; a test of 32 loads
   no longer showed it.
+- `patches/wiicompiled/runtime-hud-compass-face.patch` keeps the face of the
+  person being tracked (from the Friends page) inside the compass with the
+  wide picture. The compass goes to the corner with the field's other pieces
+  (`runtime-hud-at-edges.patch`), but the face is no pane of those layouts:
+  it is a model the 2D pass draws from its list `+0x30` of the table at
+  0x8060C790, and it stayed where the compass is in 4:3. Now, while 0x80064520
+  draws that list, every model it places moves the same way
+  (`HudAtEdges::BeginModelList`, `hud_at_edges.cpp`).
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

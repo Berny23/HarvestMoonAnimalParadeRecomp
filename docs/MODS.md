@@ -336,6 +336,9 @@ What the game does, and what changes (`runtime/src/hle/game_mods/hud_at_edges.cp
   frame's list of texts (0x8022304C, x in r4), by way of 0x8016F880. The runtime wraps 0x8022304C and
   moves those texts the same way, all but that function's text at the top middle.
 - The field's button prompts (0x801504DC, x in r3, see `no_button_prompts`) move to the right.
+- The face of the person being tracked (from the Friends page) is a model in the compass, in the
+  2D pass's model list `+0x30` of the table at 0x8060C790, drawn by 0x80064520. While that list is
+  drawn, each model it places (`GXLoadPosMtxImm`) moves with the compass.
 
 ### Faster actions and faster walking (`faster_actions`, `faster_walking`)
 
@@ -826,6 +829,9 @@ Qué hace el juego y qué cambia (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
   corre esos textos igual, menos el texto de esa función que va arriba al centro.
 - Los avisos de botones del campo (0x801504DC, x en r3, ver `no_button_prompts`) se van a la
   derecha.
+- La cara de la persona que sigues (desde la página Amigos) es un modelo en la brújula, en la lista
+  de modelos `+0x30` de la tabla en 0x8060C790 de la pasada 2D, que dibuja 0x80064520. Mientras se
+  dibuja esa lista, cada modelo que coloca (`GXLoadPosMtxImm`) se mueve con la brújula.
 
 ### Acciones más rápidas y caminar más rápido (`faster_actions`, `faster_walking`)
 
