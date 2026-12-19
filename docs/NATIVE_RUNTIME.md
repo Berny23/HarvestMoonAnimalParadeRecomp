@@ -384,8 +384,13 @@ explícita en lugar de tramos:
   (`runtime-hud-at-edges.patch`), pero la cara no es un panel de esos layouts:
   es un modelo que la pasada 2D dibuja desde su lista `+0x30` de la tabla en
   0x8060C790, y se quedaba donde estaba la brújula en 4:3. Ahora, mientras
-  0x80064520 dibuja esa lista, cada modelo que coloca se mueve igual
-  (`HudAtEdges::BeginModelList`, `hud_at_edges.cpp`).
+  0x80064520 dibuja esa lista, el modelo que cae en la esquina de la brújula
+  (abajo a la izquierda) se mueve igual, solo mientras se ven las esquinas del
+  campo (en ese cuadro o el anterior) (`HudAtEdges::BeginModelList`,
+  `hud_at_edges.cpp`). La misma lista tiene las herramientas de la rueda
+  (arriba al centro, con las esquinas del campo a la vista) y el objeto que
+  agarras en la mochila (sin ellas): en la v0.3.3 se movían también y quedaban
+  fuera de su aro o de su casilla (issue #23).
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1181,8 +1186,13 @@ instead of stretches:
   (`runtime-hud-at-edges.patch`), but the face is no pane of those layouts:
   it is a model the 2D pass draws from its list `+0x30` of the table at
   0x8060C790, and it stayed where the compass is in 4:3. Now, while 0x80064520
-  draws that list, every model it places moves the same way
-  (`HudAtEdges::BeginModelList`, `hud_at_edges.cpp`).
+  draws that list, the model in the compass's corner (the bottom left) moves
+  the same way, only while the field's corners are on screen (in that frame or
+  the last one) (`HudAtEdges::BeginModelList`, `hud_at_edges.cpp`). The same
+  list holds the tool wheel's tools (at the top middle, with the field's
+  corners on screen) and an item picked up in the rucksack (without them): in
+  v0.3.3 they moved too and ended up outside their ring or their slot (issue
+  #23).
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

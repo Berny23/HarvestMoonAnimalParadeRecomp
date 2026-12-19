@@ -338,7 +338,9 @@ What the game does, and what changes (`runtime/src/hle/game_mods/hud_at_edges.cp
 - The field's button prompts (0x801504DC, x in r3, see `no_button_prompts`) move to the right.
 - The face of the person being tracked (from the Friends page) is a model in the compass, in the
   2D pass's model list `+0x30` of the table at 0x8060C790, drawn by 0x80064520. While that list is
-  drawn, each model it places (`GXLoadPosMtxImm`) moves with the compass.
+  drawn, a model it places (`GXLoadPosMtxImm`) moves with the compass only when it is in the
+  compass's corner (the bottom left) and the field's corners are on screen: the same list also
+  holds the tool wheel's tools and an item picked up in the rucksack, which stay where they are.
 
 ### Faster actions and faster walking (`faster_actions`, `faster_walking`)
 
@@ -831,7 +833,9 @@ Qué hace el juego y qué cambia (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
   derecha.
 - La cara de la persona que sigues (desde la página Amigos) es un modelo en la brújula, en la lista
   de modelos `+0x30` de la tabla en 0x8060C790 de la pasada 2D, que dibuja 0x80064520. Mientras se
-  dibuja esa lista, cada modelo que coloca (`GXLoadPosMtxImm`) se mueve con la brújula.
+  dibuja esa lista, un modelo que coloca (`GXLoadPosMtxImm`) se mueve con la brújula solo si está
+  en su esquina (abajo a la izquierda) y se ven las esquinas del campo: la misma lista tiene las
+  herramientas de la rueda y el objeto que agarras en la mochila, que se quedan en su sitio.
 
 ### Acciones más rápidas y caminar más rápido (`faster_actions`, `faster_walking`)
 
