@@ -5,7 +5,7 @@
 *.wbfs
 *.wia
 *.dol
-orig/*/*
+orig/*
 !orig/*/.gitkeep
 build/
 
